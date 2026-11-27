@@ -6,7 +6,7 @@ App personal para registrar gastos, controlar tarjetas y ver tu ahorro. Hecha pa
 - **Gratis:** se publica en GitHub Pages. No usa Supabase, Vercel ni nada que cobre.
 - **Funciona sin internet** una vez instalada.
 
-**Dirección de la app:** https://turquezza-gold.github.io/zafiro/
+**Dirección de la app:** https://valdezapps.github.io/zafiro/
 
 ---
 
