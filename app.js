@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -453,17 +453,47 @@ function ahorradoPlan(p) {
   if (p.modo === 'neto') { const pt = patrimonio(); return pt.conSaldo ? Math.max(0, pt.neto) : 0; }
   return Number(p.ahorrado) || 0;
 }
-function mesesHasta(fecha) { return Math.max(0, diasEntre(hoyDate(), toD(fecha)) / 30.4375); }
+// Ahorro mensual: se cuenta como un aporte en el día del mes que eliges (por defecto, el 30)
+const diaAhorro = () => Math.min(31, Math.max(1, parseInt(S.ajustes.ahorroDia, 10) || 30));
+function fechasAporte(hasta) {
+  const t = hoyDate();
+  const fin = toD(hasta);
+  const out = [];
+  for (let i = 0; i < 600; i++) {
+    const d = fechaDia(t.getFullYear(), t.getMonth() + i, diaAhorro());
+    if (d <= t) continue;
+    if (d > fin) break;
+    out.push(d);
+  }
+  return out;
+}
+function fechaAporteN(n) {
+  const t = hoyDate();
+  let c = 0;
+  for (let i = 0; i < 1200; i++) {
+    const d = fechaDia(t.getFullYear(), t.getMonth() + i, diaAhorro());
+    if (d <= t) continue;
+    if (++c === n) return d;
+  }
+  return null;
+}
+// De dónde parte la proyección: tu saldo neto si cargaste saldos; si no, lo que llevas en el plan del depa
+function baseProyeccion(p) {
+  if (p.conSaldo) return { monto: p.neto, txt: 'Saldo neto hoy' };
+  const depto = getPlan('departamento');
+  if (depto && depto.modo === 'manual' && Number(depto.ahorrado) > 0) return { monto: Number(depto.ahorrado), txt: 'Ya ahorrado (plan Departamento)' };
+  return { monto: 0, txt: 'Sin saldos cargados: parte de' };
+}
 function infoPlan(p) {
   const ah = ahorradoPlan(p);
   const meta = Number(p.meta) || 0;
   const falta = Math.max(0, meta - ah);
   const prog = meta ? Math.min(1, ah / meta) : 0;
   const am = S.ajustes.ahorroMensual;
-  let llegada = null, necesario = null, mesesObj = null;
-  if (falta > 0 && am > 0) { const meses = Math.ceil(falta / am); const d = new Date(); llegada = new Date(d.getFullYear(), d.getMonth() + meses, 1); }
-  if (falta > 0 && p.fechaObjetivo) { mesesObj = mesesHasta(p.fechaObjetivo); necesario = mesesObj > 0 ? falta / Math.max(1, mesesObj) : falta; }
-  return { ah, meta, falta, prog, llegada, necesario, mesesObj };
+  let llegada = null, necesario = null, aportesObj = null;
+  if (falta > 0 && am > 0) llegada = fechaAporteN(Math.ceil(falta / am));
+  if (falta > 0 && p.fechaObjetivo) { aportesObj = fechasAporte(p.fechaObjetivo).length; necesario = falta / Math.max(1, aportesObj); }
+  return { ah, meta, falta, prog, llegada, necesario, aportesObj };
 }
 
 /* ----- Consejos automáticos (solo con tus números) ----- */
@@ -897,20 +927,22 @@ function proyeccionHTML(p) {
   const am = a.ahorroMensual;
   let res = '<div class="card-note">Elige una fecha y escribe cuánto ahorras al mes.</div>';
   if (fecha && am != null) {
-    const meses = mesesHasta(fecha);
-    const base = p.conSaldo ? p.neto : 0;
-    const total = base + am * meses;
+    const aportes = fechasAporte(fecha);
+    const b = baseProyeccion(p);
+    const total = b.monto + am * aportes.length;
     const depto = getPlan('departamento');
     let extra = '';
     if (depto) { const ip = infoPlan(depto); if (ip.llegada) extra = `<p>A este ritmo llegarías a la cuota inicial del depa en ${MESES[ip.llegada.getMonth()]} ${ip.llegada.getFullYear()}.</p>`; }
+    const rango = aportes.length ? ` (del ${fCorta(aportes[0])} al ${fCorta(aportes[aportes.length - 1])})` : '';
     res = `<div class="proy-result"><span class="eyebrow">Al ${fMedia(fecha)} tendrías aprox.</span><div class="big">${money(total)}</div>
-      <p>${p.conSaldo ? `Saldo neto hoy ${money(base)}` : 'Sin saldos cargados: parte de S/ 0'} + ${money(am)} × ${meses.toLocaleString('es-PE', { maximumFractionDigits: 1 })} meses.</p>${extra}
+      <p>${b.txt} ${money(b.monto)} + ${money(am)} × ${plural(aportes.length, 'aporte', 'aportes')}${rango}.</p>${extra}
       <p><b>Es una estimación:</b> no considera intereses, imprevistos ni cambios en tus gastos.</p></div>`;
   }
   return sec('Proyección', `<div class="grid2">
       <label class="field"><span>Fecha futura</span><input type="date" data-bind="proyFecha" min="${hoyISO()}" value="${esc(fecha || '')}"></label>
       <label class="field"><span>Ahorro mensual (S/)</span><input inputmode="decimal" data-bind="ahorroMensual" placeholder="0.00" value="${am ?? ''}"></label>
-    </div>${res}`, '<span class="badge badge-warn">Estimación</span>');
+    </div>
+    <label class="field" style="margin-top:10px"><span>¿Qué día del mes ahorras? (ej. tu día de pago)</span><input inputmode="numeric" data-bind="ahorroDia" placeholder="30" value="${S.ajustes.ahorroDia ?? ''}"><small>Cuento un aporte cada mes en ese día. Si lo dejas vacío, uso el 30.</small></label>${res}`, '<span class="badge badge-warn">Estimación</span>');
 }
 function consejosHTML(n) {
   const all = consejos();
