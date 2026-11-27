@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -63,6 +63,7 @@ const ICON = {
   list: svg('<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>'),
   chart: svg('<path d="M3 21h18"/><rect x="5" y="11" width="3" height="7" rx="1"/><rect x="10.5" y="5" width="3" height="13" rx="1"/><rect x="16" y="8" width="3" height="10" rx="1"/>'),
   target: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
   sliders: svg('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>', 30),
   x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
@@ -490,10 +491,20 @@ function infoPlan(p) {
   const falta = Math.max(0, meta - ah);
   const prog = meta ? Math.min(1, ah / meta) : 0;
   const am = S.ajustes.ahorroMensual;
-  let llegada = null, necesario = null, aportesObj = null;
-  if (falta > 0 && am > 0) llegada = fechaAporteN(Math.ceil(falta / am));
+  let llegada = null, necesario = null, aportesObj = null, nAportes = null, totalLlegada = null, previo = null, sugerido = null;
+  if (falta > 0 && am > 0) {
+    nAportes = Math.ceil(falta / am);
+    llegada = fechaAporteN(nAportes);
+    totalLlegada = round2(ah + am * nAportes);
+    if (nAportes > 1) {
+      // el aporte anterior: cuánto tendrías y cuánto faltaría (para que se entienda por qué llegas en ese mes)
+      previo = { fecha: fechaAporteN(nAportes - 1), total: round2(ah + am * (nAportes - 1)) };
+      previo.falta = round2(meta - previo.total);
+      sugerido = round2(falta / (nAportes - 1));
+    }
+  }
   if (falta > 0 && p.fechaObjetivo) { aportesObj = fechasAporte(p.fechaObjetivo).length; necesario = falta / Math.max(1, aportesObj); }
-  return { ah, meta, falta, prog, llegada, necesario, aportesObj };
+  return { ah, meta, falta, prog, llegada, necesario, aportesObj, nAportes, totalLlegada, previo, sugerido };
 }
 
 /* ----- Consejos automáticos (solo con tus números) ----- */
@@ -702,6 +713,7 @@ function render() {
 }
 function initChrome() {
   $('#btn-ajustes').innerHTML = ICON.sliders;
+  $('#btn-actualizar').innerHTML = ICON.refresh;
   const tabs = { inicio: [ICON.home, 'Inicio'], movimientos: [ICON.list, 'Movimientos'], analisis: [ICON.chart, 'Análisis'], planes: [ICON.target, 'Planes'] };
   for (const [k, [i, l]] of Object.entries(tabs)) $(`#tab-${k}`).innerHTML = `${i}<span>${l}</span>`;
   $('#tab-add').innerHTML = `<span class="add-circle">${ICON.plus}</span><span class="add-lbl">Gasto</span>`;
@@ -906,7 +918,14 @@ function planCardHTML(pl, compacto = false) {
   if (ip.falta > 0) facts.push(`<span>Te faltan <b>${money(ip.falta)}</b></span>`);
   else if (ip.meta) facts.push('<span><b>¡Meta alcanzada!</b> 🎉</span>');
   if (pl.modo === 'neto') facts.push('<span>Usa tu saldo de ahorro neto (líquido − deudas)</span>');
-  if (ip.llegada) facts.push(`<span>A tu ritmo (${money(S.ajustes.ahorroMensual)}/mes) llegarías en <b>${MESES[ip.llegada.getMonth()]} ${ip.llegada.getFullYear()}</b> · estimado</span>`);
+  if (ip.llegada) {
+    const fl = (d) => `${d.getDate()} ${MESES_C[d.getMonth()]} ${d.getFullYear()}`;
+    facts.push(`<span>A tu ritmo (${money(S.ajustes.ahorroMensual)}/mes, el día ${diaAhorro()}) llegas el <b>${fl(ip.llegada)}</b>, con tu aporte n.º ${ip.nAportes}: tendrías <b>${money(ip.totalLlegada)}</b>${ip.totalLlegada > ip.meta ? ` (${money(ip.totalLlegada - ip.meta)} más que la meta)` : ''} · estimado</span>`);
+    if (ip.previo) {
+      facts.push(`<span>Un mes antes, el ${fl(ip.previo.fecha)}, tendrías ${money(ip.previo.total)}: te faltarían <b>${money(ip.previo.falta)}</b>.</span>`);
+      facts.push(`<span>💡 Si ahorras <b>${money(ip.sugerido)}</b> al mes, llegas un mes antes (${fl(ip.previo.fecha)}).</span>`);
+    }
+  }
   if (ip.necesario != null) facts.push(`<span>Para el ${fMedia(pl.fechaObjetivo)} necesitas <b>${money(ip.necesario)}</b> al mes</span>`);
   return `<section class="card">
     <div class="plan-head"><div class="plan-ico">${esc(pl.icono)}</div><div class="row-main"><h3>${esc(pl.nombre)}</h3>${pl.motivo ? `<p>${esc(pl.motivo)}</p>` : ''}</div>
@@ -932,7 +951,7 @@ function proyeccionHTML(p) {
     const total = b.monto + am * aportes.length;
     const depto = getPlan('departamento');
     let extra = '';
-    if (depto) { const ip = infoPlan(depto); if (ip.llegada) extra = `<p>A este ritmo llegarías a la cuota inicial del depa en ${MESES[ip.llegada.getMonth()]} ${ip.llegada.getFullYear()}.</p>`; }
+    if (depto) { const ip = infoPlan(depto); if (ip.llegada) extra = `<p>A este ritmo llegarías a la cuota inicial del depa el ${ip.llegada.getDate()} de ${MESES[ip.llegada.getMonth()]} de ${ip.llegada.getFullYear()}.</p>`; }
     const rango = aportes.length ? ` (del ${fCorta(aportes[0])} al ${fCorta(aportes[aportes.length - 1])})` : '';
     res = `<div class="proy-result"><span class="eyebrow">Al ${fMedia(fecha)} tendrías aprox.</span><div class="big">${money(total)}</div>
       <p>${b.txt} ${money(b.monto)} + ${money(am)} × ${plural(aportes.length, 'aporte', 'aportes')}${rango}.</p>${extra}
@@ -1848,6 +1867,7 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'pasos-siri': sheetSiri(); break;
+    case 'actualizar': actualizarApp(el); break;
     case 'copiar-texto': navigator.clipboard?.writeText(el.dataset.texto || '').then(() => toast('Copiado ✓')).catch(() => toast('No se pudo copiar')); break;
     case 'pegar-dictado': {
       const f = el.closest('form');
@@ -1904,9 +1924,26 @@ document.addEventListener('input', (e) => {
   if (e.target.id === 'buscar') { ui.q = e.target.value; $('#mov-lista').innerHTML = listaMovsHTML(); }
 });
 
+/* ---------------- Actualizar a mano ---------------- */
+async function actualizarApp(btn) {
+  if (btn) btn.classList.add('girando');
+  toast('Buscando actualización…');
+  try { if (swReg) await swReg.update(); } catch { /* sin internet: se recarga igual */ }
+  // Si hay versión nueva, el service worker toma el control y la app se recarga sola; si no, recargamos igual.
+  setTimeout(() => { sessionStorage.setItem('zafiro.recarga', '1'); location.reload(); }, 1800);
+}
+
 /* ---------------- Inicio ---------------- */
 initChrome();
 render();
+(function avisoVersion() {
+  const k = 'zafiro.version';
+  const antes = localStorage.getItem(k);
+  if (antes && antes !== APP_VERSION) setTimeout(() => toast(`Zafiro actualizado a la versión ${APP_VERSION} ✓`), 1900);
+  else if (antes === APP_VERSION && sessionStorage.getItem('zafiro.recarga')) setTimeout(() => toast(`Ya tienes la última versión (${APP_VERSION})`), 1900);
+  sessionStorage.removeItem('zafiro.recarga');
+  localStorage.setItem(k, APP_VERSION);
+})();
 // Entrada rápida: ?gasto=texto (atajo de Siri) o «ir directo a + Gasto»
 (function entradaRapida() {
   const q = new URLSearchParams(location.search);
