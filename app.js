@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -171,6 +171,7 @@ function estadoInicial() {
     movimientos: [],
     planes: [planDepto()],
     fijos: [],
+    sinGasto: [],
     ajustes: { tc: null, ahorroMensual: null, umbralHormiga: 20, presupuesto: null, ultimaExportacion: null, proyFecha: null, abrirEnGasto: false, tema: 'zafiro' },
     ejemplo: null,
   };
@@ -202,6 +203,7 @@ function normalizar(raw) {
   }
   if (Array.isArray(raw.planes)) s.planes = raw.planes.map((p) => planBase({ ...p }));
   if (Array.isArray(raw.fijos)) s.fijos = raw.fijos.filter((f) => f && typeof f === 'object').map((f) => fijoBase({ ...f }));
+  s.sinGasto = Array.isArray(raw.sinGasto) ? raw.sinGasto.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
   s.ajustes = { ...base.ajustes, ...(raw.ajustes || {}) };
   s.ejemplo = raw.ejemplo || null;
   return s;
@@ -752,6 +754,7 @@ function vInicio() {
     bannersHTML(),
     heroHTML(p),
     `<button class="btn btn-primary btn-xl cta-gasto" data-action="nuevo-mov" data-tipo="gasto"><span class="plus">+</span> Gasto <small>${ICON.mic} dicta o escribe</small></button>`,
+    habitosHTML(),
     onboardingHTML(p),
     fijosHTML(),
     pagosHTML(p),
@@ -787,6 +790,30 @@ function fijosHTML() {
     <div class="progress"><i style="width:${(prog * 100).toFixed(1)}%"></i></div>
     <div class="list">${filas}</div>
     <div class="card-note">Toca «Registrar» cuando lo pagues: revisas el monto y guardas. <button class="link-btn" data-action="tab" data-tab="ajustes" data-scroll="sec-fijos">Administrar</button></div>`);
+}
+function habitosHTML() {
+  const q = quilates();
+  const r = q.r;
+  const t = hoyDate();
+  const act = diasActivos();
+  const lunes = lunesDe(t);
+  const dias = [];
+  for (let k = 0; k < 7; k++) {
+    const d = addDays(lunes, k);
+    const cls = act.has(iso(d)) ? 'on' : iso(d) === iso(t) ? 'hoy' : d > t ? 'futuro' : '';
+    dias.push(`<span class="h-dia ${cls}">${'LMMJVSD'[k]}</span>`);
+  }
+  const msg = r.hoy ? '¡Hoy ya registraste! 🙌' : r.n ? 'Registra algo hoy para no perder tu racha' : 'Registra hoy y empieza tu racha';
+  return `<section class="card habitos">
+    <div class="hab-top">
+      <div class="hab-racha"><span class="fuego ${r.hoy ? 'on' : ''}">🔥</span><div><b>${plural(r.n, 'día', 'días')}</b><small>${msg}</small></div></div>
+      <div class="hab-nivel"><span class="gema-dot gema-${q.nivel.clase}"></span><small>${q.nivel.nombre}</small></div>
+    </div>
+    <div class="h-dias">${dias.join('')}</div>
+    <div class="hab-q"><span>💎 <b>${q.total}</b> quilates</span><span class="muted">${q.sig ? `faltan ${q.sig.min - q.total} para ${q.sig.nombre}` : 'Nivel máximo'}</span></div>
+    <div class="progress" style="margin:6px 0 4px"><i style="width:${(q.prog * 100).toFixed(1)}%"></i></div>
+    <div class="hab-acc">${r.hoy ? '' : '<button class="btn btn-mini" data-action="sin-gasto">Hoy no gasté</button>'}<button class="link-btn" data-action="resumen">📖 Ver tu semana</button><span class="muted hab-best">Mejor racha: ${r.best}</span></div>
+  </section>`;
 }
 function hayDatosReales() { return S.movimientos.some((m) => !m.demo) || (!S.ejemplo && S.cuentas.some((c) => c.saldo != null)); }
 function diasSinExportar() { const u = S.ajustes.ultimaExportacion; return u ? Math.floor((Date.now() - u) / 864e5) : null; }
@@ -1401,13 +1428,14 @@ function guardarMov(f) {
   }
   if (tipo === 'pago' && !m.destinoId) { toast('Elige la tarjeta que pagas'); return; }
   const prev = S.movimientos.find((x) => x.id === m.id);
+  const antesH = estadoHabitos();
   if (prev) Object.assign(prev, m);
   else S.movimientos.push({ ...m, creado: Date.now(), demo: false });
   save();
   closeSheet(true);
   render();
   if (prev) toast('Cambios guardados');
-  else celebrar(`${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}`, m.empresa ? 'Guardado en la lista de empresa' : { gasto: 'Gasto guardado', ingreso: 'Ingreso guardado', pago: 'Pago registrado' }[m.tipo]);
+  else if (!celebrarHabitos(antesH)) celebrar(`${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}`, m.empresa ? 'Guardado en la lista de empresa' : { gasto: 'Gasto guardado', ingreso: 'Ingreso guardado', pago: 'Pago registrado' }[m.tipo]);
 }
 
 /* ----- Cuenta / tarjeta ----- */
@@ -1908,6 +1936,16 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'pasos-siri': sheetSiri(); break;
+    case 'resumen': abrirResumen(true); break;
+    case 'sin-gasto': {
+      const h = hoyISO();
+      if (diasActivos().has(h)) { toast('Hoy ya está registrado'); break; }
+      const antes = estadoHabitos();
+      S.sinGasto = [...(S.sinGasto || []), h];
+      save(); render();
+      if (!celebrarHabitos(antes)) celebrar('Día registrado 🔥', '¡Un día sin gastos!');
+      break;
+    }
     case 'actualizar': actualizarApp(el); break;
     case 'tema': S.ajustes.tema = el.dataset.v; save(); render(); toast(`Tema ${TEMAS.find(([k]) => k === el.dataset.v)[1]} 💎`); break;
     case 'copiar-texto': navigator.clipboard?.writeText(el.dataset.texto || '').then(() => toast('Copiado ✓')).catch(() => toast('No se pudo copiar')); break;
@@ -1992,6 +2030,169 @@ function lluviaGemas(n = 34) {
 }
 const metaCumplida = (p) => { const ip = infoPlan(p); return ip.meta > 0 && ip.prog >= 1; };
 
+/* ---------------- Hábitos: racha, quilates y niveles ---------------- */
+const NIVELES_GEMA = [
+  { nombre: 'Cuarzo', min: 0, clase: 'cuarzo' }, { nombre: 'Amatista', min: 200, clase: 'amatista' },
+  { nombre: 'Zafiro', min: 500, clase: 'zafiro' }, { nombre: 'Esmeralda', min: 1000, clase: 'esmeralda' },
+  { nombre: 'Rubí', min: 2000, clase: 'rubi' }, { nombre: 'Diamante', min: 4000, clase: 'diamante' },
+];
+const HITOS_RACHA = [3, 7, 14, 21, 30, 60, 90, 180, 365];
+const cuentaDemo = (x) => !x.demo || !!S.ejemplo;
+// Días con actividad: algún movimiento registrado o marcado «Hoy no gasté»
+function diasActivos() {
+  const hoy = hoyISO();
+  const set = new Set((S.sinGasto || []).filter((d) => d <= hoy));
+  for (const m of S.movimientos) if (cuentaDemo(m) && m.fecha <= hoy) set.add(m.fecha);
+  return set;
+}
+function racha() {
+  const d = diasActivos();
+  const t = hoyDate();
+  const hoy = d.has(iso(t));
+  let n = 0;
+  for (let cur = hoy ? t : addDays(t, -1); d.has(iso(cur)); cur = addDays(cur, -1)) n++;
+  const dias = [...d].sort();
+  let best = 0, run = 0, prev = null, semanas = 0;
+  const cerrar = () => { semanas += Math.floor(run / 7); };
+  for (const x of dias) {
+    if (prev && diasEntre(fromISO(prev), fromISO(x)) === 1) run++; else { cerrar(); run = 1; }
+    best = Math.max(best, run); prev = x;
+  }
+  cerrar();
+  return { n, hoy, best, total: dias.length, semanas };
+}
+function quilates() {
+  const r = racha();
+  const metas = S.planes.filter(cuentaDemo).filter(metaCumplida).length;
+  const total = r.total * 10 + r.semanas * 25 + metas * 100;
+  let i = 0;
+  NIVELES_GEMA.forEach((nv, k) => { if (total >= nv.min) i = k; });
+  const sig = NIVELES_GEMA[i + 1] || null;
+  const base = NIVELES_GEMA[i].min;
+  return { total, nivel: NIVELES_GEMA[i], idx: i, sig, prog: sig ? (total - base) / (sig.min - base) : 1, metas, r };
+}
+const estadoHabitos = () => { const q = quilates(); return { racha: q.r.n, idx: q.idx, q }; };
+// Celebra una racha especial o una subida de nivel. Devuelve true si celebró.
+function celebrarHabitos(antes) {
+  const d = estadoHabitos();
+  if (d.idx > antes.idx) { lluviaGemas(); celebrar(`Nivel ${d.q.nivel.nombre}`, `Llegaste a ${d.q.total} quilates 💎`); return true; }
+  if (d.racha > antes.racha && HITOS_RACHA.includes(d.racha)) { lluviaGemas(26); celebrar(`🔥 ${d.racha} días seguidos`, '¡Tu racha sigue creciendo!'); return true; }
+  return false;
+}
+
+/* ---------------- Resumen semanal (historias) ---------------- */
+function lunesDe(d) { return addDays(d, -((d.getDay() + 6) % 7)); }
+// Automático: el domingo muestra la semana en curso; otro día, la semana pasada completa
+function semanaAuto() {
+  const t = hoyDate();
+  if (t.getDay() === 0) return { ini: lunesDe(t), fin: t };
+  const l = addDays(lunesDe(t), -7);
+  return { ini: l, fin: addDays(l, 6) };
+}
+function datosSemana(ini, fin) {
+  const a = iso(ini), b = iso(fin);
+  const pa = iso(addDays(ini, -7)), pb = iso(addDays(fin, -7));
+  let total = 0, previa = 0, n = 0, hormiga = 0, nh = 0;
+  const cats = new Map(), dias = new Map();
+  for (const m of S.movimientos) {
+    if (m.tipo !== 'gasto' || m.empresa || !cuentaDemo(m)) continue;
+    const v = toPEN(m);
+    if (v == null) continue;
+    if (m.fecha >= pa && m.fecha <= pb) previa += v;
+    if (m.fecha < a || m.fecha > b) continue;
+    total += v; n++;
+    dias.set(m.fecha, (dias.get(m.fecha) || 0) + v);
+    const cat = getCat(m.categoriaId);
+    const k = cat ? cat.id : '_pc';
+    const c = cats.get(k) || { nombre: cat ? cat.nombre : 'Por confirmar', nivel: cat ? cat.nivel : 'sin', total: 0 };
+    c.total += v; cats.set(k, c);
+    if (v <= umbralHormiga()) { hormiga += v; nh++; }
+  }
+  const act = diasActivos();
+  let activos = 0;
+  for (let d = new Date(ini); d <= fin; d = addDays(d, 1)) if (act.has(iso(d))) activos++;
+  const ndias = diasEntre(ini, fin) + 1;
+  const top = [...cats.values()].sort((x, y) => y.total - x.total);
+  const mayorDia = [...dias.entries()].sort((x, y) => y[1] - x[1])[0] || null;
+  return { ini, fin, total: round2(total), previa: round2(previa), n, hormiga: round2(hormiga), nh, top, activos, ndias, mayorDia };
+}
+let historia = null;
+function abrirResumen(manual = false) {
+  let rango = semanaAuto();
+  if (manual) {
+    const t = hoyDate();
+    rango = { ini: lunesDe(t), fin: t };
+    if (!datosSemana(rango.ini, rango.fin).n) rango = { ini: addDays(lunesDe(t), -7), fin: addDays(lunesDe(t), -1) };
+  }
+  const w = datosSemana(rango.ini, rango.fin);
+  if (!w.n && !manual) return false;
+  const q = quilates();
+  const rangoTxt = `${fCorta(w.ini)} – ${fCorta(w.fin)}`;
+  let comp = '';
+  if (w.previa > 0) {
+    const dif = (w.total - w.previa) / w.previa;
+    comp = dif <= 0 ? `<p class="h-ok">↓ ${pct(-dif)} menos que la semana anterior 👏</p>` : `<p class="h-warn">↑ ${pct(dif)} más que la semana anterior</p>`;
+  }
+  const maxCat = w.top[0]?.total || 1;
+  const tops = w.top.slice(0, 3).map((c) => `<div class="h-cat"><div class="h-cat-top"><span><i class="dot dot-${c.nivel}"></i> ${esc(c.nombre)}</span><b>${money(c.total)}</b></div><div class="bar" style="margin-left:0"><i class="${c.nivel}" style="width:${Math.max(4, (c.total / maxCat) * 100).toFixed(1)}%"></i></div></div>`).join('');
+  const puntos = [];
+  for (let d = new Date(w.ini); d <= w.fin; d = addDays(d, 1)) puntos.push(`<span class="h-dia ${diasActivos().has(iso(d)) ? 'on' : ''}">${'DLMMJVS'[d.getDay()]}</span>`);
+  const top1 = w.top[0];
+  let consejo = '¡Sigue registrando! Con más días de datos, tus consejos serán más precisos.';
+  if (top1 && (top1.nivel === 'prescindible' || top1.nivel === 'sin')) consejo = `Tu mayor gasto fue «${top1.nombre}». Si lo bajas a la mitad esta semana, ahorras ${money(top1.total / 2)}.`;
+  else if (w.nh >= 5) consejo = `Tuviste ${w.nh} gastos hormiga. Elige uno para pausar esta semana y mira la diferencia.`;
+  else if (w.previa > 0 && w.total <= w.previa) consejo = 'Gastaste menos que la semana pasada. Mueve esa diferencia a tu meta del depa 🏠.';
+  const slides = [
+    `<span class="h-eyebrow">Tu semana · ${rangoTxt}</span><h2 class="h-big">${money(w.total)}</h2><p>gastados en ${plural(w.n, 'movimiento', 'movimientos')}</p>${comp}${w.mayorDia ? `<p class="h-sub">Tu día de más gasto: ${cap(fLarga(w.mayorDia[0]))} (${money(w.mayorDia[1])})</p>` : ''}`,
+    `<span class="h-eyebrow">En qué se fue</span><h2 class="h-mid">${top1 ? esc(top1.nombre) : '—'}</h2><p>fue tu categoría número 1</p><div class="h-cats">${tops}</div>`,
+    `<span class="h-eyebrow">Gastos hormiga 🐜</span><h2 class="h-big">${money(w.hormiga)}</h2><p>en ${plural(w.nh, 'gastito', 'gastitos')} de hasta ${money0(umbralHormiga())}</p><p class="h-sub">A este ritmo serían unos <b>${money0(w.hormiga * 52)}</b> al año.</p>`,
+    `<span class="h-eyebrow">Tu constancia</span><h2 class="h-big">🔥 ${q.r.n}</h2><p>${q.r.n === 1 ? 'día seguido' : 'días seguidos'} · tu mejor racha: ${q.r.best}</p><div class="h-dias">${puntos.join('')}</div><p class="h-sub">Registraste ${w.activos} de ${w.ndias} días · 💎 ${q.total} quilates · Nivel ${q.nivel.nombre}</p>`,
+    `<span class="h-eyebrow">Para esta semana</span><h2 class="h-mid">💡</h2><p class="h-consejo">${esc(consejo)}</p><button class="btn btn-primary btn-xl" data-h="cerrar">Listo ✨</button>`,
+  ];
+  mostrarHistorias(slides);
+  return true;
+}
+function mostrarHistorias(slides) {
+  cerrarHistorias();
+  const el = document.createElement('div');
+  el.className = 'historias';
+  el.innerHTML = `<div class="h-barras">${slides.map(() => '<i><b></b></i>').join('')}</div>
+    <button class="h-x" data-h="cerrar" aria-label="Cerrar">${ICON.x}</button>
+    <div class="h-slide"></div>
+    <div class="h-tap h-prev" data-h="prev"></div><div class="h-tap h-next" data-h="next"></div>`;
+  document.body.appendChild(el);
+  document.body.classList.add('locked');
+  historia = { el, slides, i: 0, timer: null };
+  el.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-h]');
+    if (!a) return;
+    if (a.dataset.h === 'cerrar') cerrarHistorias();
+    else irHistoria(historia.i + (a.dataset.h === 'next' ? 1 : -1));
+  });
+  irHistoria(0);
+}
+function irHistoria(i) {
+  const h = historia;
+  if (!h) return;
+  if (i >= h.slides.length) { cerrarHistorias(); return; }
+  h.i = Math.max(0, i);
+  clearTimeout(h.timer);
+  const sl = $('.h-slide', h.el);
+  sl.innerHTML = h.slides[h.i];
+  sl.classList.remove('entra'); void sl.offsetWidth; sl.classList.add('entra');
+  $$('.h-barras i', h.el).forEach((b, k) => { b.className = k < h.i ? 'hecho' : k === h.i ? 'activo' : ''; });
+  // en la última no avanza sola; en las demás, cada 6 s
+  if (h.i < h.slides.length - 1) h.timer = setTimeout(() => irHistoria(h.i + 1), 6000);
+  $('.h-next', h.el).hidden = h.i === h.slides.length - 1;
+}
+function cerrarHistorias() {
+  if (!historia) return;
+  clearTimeout(historia.timer);
+  historia.el.remove();
+  historia = null;
+  if ($('#sheet').hidden) document.body.classList.remove('locked');
+}
+
 /* ---------------- Actualizar a mano ---------------- */
 async function actualizarApp(btn) {
   if (btn) btn.classList.add('girando');
@@ -2034,6 +2235,13 @@ render();
     }
   }, 900);
 })();
+// Resumen de la semana: aparece solo una vez por semana, al abrir la app
+setTimeout(() => {
+  if (!$('#sheet').hidden || historia) return;
+  const k = iso(semanaAuto().ini);
+  if (S.ajustes.resumenVisto === k) return;
+  if (abrirResumen(false)) { S.ajustes.resumenVisto = k; save(); }
+}, 2300);
 // Logo de bienvenida: se ve ~1.6 s al abrir (o hasta que lo toques)
 (function splash() {
   const el = $('#splash');
