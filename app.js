@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -190,7 +190,7 @@ function normalizar(raw) {
     });
   }
   if (Array.isArray(raw.categorias) && raw.categorias.length) {
-    s.categorias = raw.categorias.filter((c) => c && c.nombre).map((c) => ({ id: c.id || uid(), nombre: String(c.nombre), nivel: ['necesario', 'moderado', 'prescindible'].includes(c.nivel) ? c.nivel : 'moderado' }));
+    s.categorias = raw.categorias.filter((c) => c && c.nombre).map((c) => ({ id: c.id || uid(), nombre: String(c.nombre), nivel: ['necesario', 'moderado', 'prescindible'].includes(c.nivel) ? c.nivel : 'moderado', presupuesto: Number(c.presupuesto) > 0 ? Number(c.presupuesto) : null }));
   }
   if (Array.isArray(raw.movimientos)) {
     s.movimientos = raw.movimientos.filter((m) => m && typeof m.monto === 'number' && m.fecha).map((m) => ({
@@ -199,6 +199,7 @@ function normalizar(raw) {
       descripcion: String(m.descripcion || ''), cuentaId: m.cuentaId || null, destinoId: m.destinoId || null,
       categoriaId: m.categoriaId || null, fecha: String(m.fecha).slice(0, 10), empresa: !!m.empresa,
       nota: String(m.nota || ''), creado: Number(m.creado) || Date.now(), demo: !!m.demo, yaEnSaldo: !!m.yaEnSaldo, fijoId: m.fijoId || null,
+      cuotas: parseInt(m.cuotas, 10) > 1 ? parseInt(m.cuotas, 10) : null, cuotaMonto: typeof m.cuotaMonto === 'number' ? m.cuotaMonto : null,
     }));
   }
   if (Array.isArray(raw.planes)) s.planes = raw.planes.map((p) => planBase({ ...p }));
@@ -307,15 +308,40 @@ function ciclo(c) {
   const pagoDe = (ct) => fechaDia(ct.getFullYear(), ct.getMonth() + (c.diaPago > c.diaCorte ? 0 : 1), c.diaPago);
   return { corte, corteAnt, corteSig, pagoUlt: pagoDe(corte), pagoSig: pagoDe(corteSig) };
 }
+/* ----- Compras en cuotas ----- */
+const nCuotas = (m) => (m.tipo === 'gasto' && m.cuotas > 1 ? m.cuotas : 1);
+const fechaCuota = (m, k) => { const d = fromISO(m.fecha); return fechaDia(d.getFullYear(), d.getMonth() + k, d.getDate()); };
+const cuotaDe = (m) => (m.cuotaMonto != null ? m.cuotaMonto : m.monto / nCuotas(m)); // en la moneda de la compra
+function cuotasActivas() {
+  const hoy = hoyISO();
+  const out = [];
+  for (const m of S.movimientos) {
+    const n = nCuotas(m);
+    if (n < 2 || m.empresa || (m.demo && !S.ejemplo)) continue;
+    let pagadas = 0;
+    for (let k = 0; k < n; k++) if (iso(fechaCuota(m, k)) <= hoy) pagadas++;
+    if (pagadas >= n) continue;
+    out.push({ m, n, pagadas, restantes: n - pagadas, cuota: round2(cuotaDe(m)), falta: round2(cuotaDe(m) * (n - pagadas)), fin: fechaCuota(m, n - 1), prox: fechaCuota(m, pagadas) });
+  }
+  return out.sort((x, y) => x.fin - y.fin);
+}
 function cargosEntre(c, a, b) {
   const aI = iso(a), bI = iso(b);
   let total = 0, n = 0;
   for (const m of S.movimientos) {
     if (m.empresa || (m.tipo !== 'gasto' && m.tipo !== 'ingreso')) continue;
     const o = resolveCuenta(m.cuentaId);
-    if (!o || o.id !== c.id || !(m.fecha > aI && m.fecha <= bI)) continue;
+    if (!o || o.id !== c.id) continue;
     const v = montoEn(m, c);
     if (v == null) continue;
+    const nc = nCuotas(m);
+    if (nc > 1) {
+      // en cuotas: cada mes se cobra solo una cuota
+      const cuotaV = v * (cuotaDe(m) / m.monto);
+      for (let k = 0; k < nc; k++) { const f = iso(fechaCuota(m, k)); if (f > aI && f <= bI) { total += cuotaV; n++; } }
+      continue;
+    }
+    if (!(m.fecha > aI && m.fecha <= bI)) continue;
     total += m.tipo === 'gasto' ? v : -v; n++;
   }
   return { total: round2(total), n };
@@ -563,6 +589,15 @@ function consejos() {
       else out.push({ tono: 'bien', icono: pl.icono, texto: `Con ${money(am)} al mes llegas a "${pl.nombre}" antes de tu fecha objetivo.` });
     }
   }
+  for (const x of presupuestosMes()) {
+    if (x.uso > 1) out.push({ tono: 'alerta', icono: '🎯', texto: `Te pasaste del presupuesto de ${x.c.nombre} por ${money(-x.resta)}.` });
+    else if (x.uso >= 0.8) out.push({ tono: 'alerta', icono: '🎯', texto: `${x.c.nombre}: llevas el ${pct(x.uso)} de tu presupuesto. Te quedan ${money(x.resta)}${x.porDia != null ? ` (${money(x.porDia)} por día)` : ''}.` });
+  }
+  const cuo = cuotasActivas();
+  if (cuo.length) {
+    let mesPEN = 0; cuo.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda }) || 0; });
+    out.push({ tono: 'info', icono: '💳', texto: `Tienes ${plural(cuo.length, 'compra', 'compras')} en cuotas: ${money(mesPEN)} al mes comprometidos. Evita sumar nuevas cuotas hasta terminar alguna.` });
+  }
   const top = [...r.porCat.values()].sort((a, b) => b.total - a.total)[0];
   if (top && r.total > 0) out.push({ tono: 'info', icono: '🔎', texto: `Tu mayor gasto del mes es ${top.nombre}: ${money(top.total)} (${pct(top.total / r.total)} del total).` });
   if (!tc && S.movimientos.some((m) => m.moneda === 'USD') ) out.push({ tono: 'info', icono: '💱', texto: 'Tienes montos en dólares. Ingresa tu tipo de cambio para sumarlos a tus totales.', accion: { label: 'Ingresar tipo de cambio', action: 'sheet-param' } });
@@ -755,11 +790,14 @@ function vInicio() {
     heroHTML(p),
     `<button class="btn btn-primary btn-xl cta-gasto" data-action="nuevo-mov" data-tipo="gasto"><span class="plus">+</span> Gasto <small>${ICON.mic} dicta o escribe</small></button>`,
     habitosHTML(),
+    saludHTML(),
     onboardingHTML(p),
     fijosHTML(),
     pagosHTML(p),
     tarjetasHTML(),
+    cuotasHTML(),
     categoriasMesHTML(r),
+    presupuestosHTML(),
     metaDeptoHTML(),
     proyeccionHTML(p),
     consejosHTML(3),
@@ -814,6 +852,39 @@ function habitosHTML() {
     <div class="progress" style="margin:6px 0 4px"><i style="width:${(q.prog * 100).toFixed(1)}%"></i></div>
     <div class="hab-acc">${r.hoy ? '' : '<button class="btn btn-mini" data-action="sin-gasto">Hoy no gasté</button>'}<button class="link-btn" data-action="resumen">📖 Ver tu semana</button><span class="muted hab-best">Mejor racha: ${r.best}</span></div>
   </section>`;
+}
+function saludHTML() {
+  const s = saludFinanciera();
+  if (!s.suficiente) {
+    if (!hayDatosReales()) return '';
+    return `<button class="card salud-card" data-action="salud"><div class="salud-top">${anilloSalud(null, 'warn', 72)}<div><b>Salud financiera</b><p class="muted" style="margin:2px 0 0">Carga tus saldos, límites e ingresos para calcular tu puntaje.</p></div></div></button>`;
+  }
+  return `<button class="card salud-card" data-action="salud"><div class="salud-top">${anilloSalud(s.score, s.banda.cls, 76)}
+    <div class="salud-txt"><span class="eyebrow">Salud financiera</span><b class="salud-banda salud-${s.banda.cls}">${s.banda.txt}</b><small>${esc(s.mejora ? s.mejora.txt : '')}</small></div><span class="chev">${ICON.chevron}</span></div></button>`;
+}
+function presupuestosHTML() {
+  const lst = presupuestosMes();
+  if (!lst.length) return '';
+  const totP = lst.reduce((a, x) => a + x.c.presupuesto, 0), totG = lst.reduce((a, x) => a + x.g, 0);
+  const filas = lst.map((x) => {
+    const cls = x.uso > 1 ? 'prescindible' : x.uso >= 0.8 ? 'moderado' : 'azul';
+    const sub = x.resta < 0 ? `<span class="txt-bad">Te pasaste por ${money(-x.resta)}</span>` : x.porDia != null ? `Te quedan ${money(x.resta)} · ${money(x.porDia)} por día` : `Te quedan ${money(x.resta)}`;
+    return `<button class="cat-row presu" data-action="edit-cat" data-id="${x.c.id}"><div class="cat-top"><span class="dot dot-${x.c.nivel}"></span><span class="name">${esc(x.c.nombre)}</span><span class="val">${money0(x.g)} <small class="muted">/ ${money0(x.c.presupuesto)}</small></span></div>
+      <div class="bar"><i class="${cls}" style="width:${Math.min(100, Math.max(2, x.uso * 100)).toFixed(1)}%"></i></div><div class="presu-sub">${sub}</div></button>`;
+  }).join('');
+  return sec('🎯 Presupuestos del mes', `${filas}<div class="card-note">Total: ${money(totG)} de ${money(totP)} presupuestados.</div>`, `<span class="badge ${totG > totP ? 'badge-bad' : 'badge-gray'}">${pct(totP ? totG / totP : 0)}</span>`);
+}
+function cuotasHTML() {
+  const lst = cuotasActivas();
+  if (!lst.length) return '';
+  let mesPEN = 0;
+  lst.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda }) || 0; });
+  const fin = lst.reduce((a, x) => (x.fin > a ? x.fin : a), lst[0].fin);
+  const filas = lst.map((x) => `<button class="row" data-action="edit-mov" data-id="${x.m.id}"><div class="row-main"><div class="row-title">${esc(x.m.descripcion || 'Compra en cuotas')}</div>
+    <div class="row-sub">${esc(nombreCuenta(x.m.cuentaId) || '')} · cuota ${Math.min(x.n, x.pagadas + 1)} de ${x.n} · termina ${MESES_C[x.fin.getMonth()]} ${x.fin.getFullYear()}</div>
+    <div class="bar" style="margin-left:0"><i class="azul" style="width:${((x.pagadas / x.n) * 100).toFixed(1)}%"></i></div></div>
+    <div class="row-end">${money(x.cuota, x.m.moneda)}<small>al mes</small></div></button>`).join('');
+  return sec('💳 Compras en cuotas', `${filas}<div class="card-note">Pagas <b>${money(mesPEN)}</b> al mes en cuotas · libre de cuotas en ${MESES[fin.getMonth()]} ${fin.getFullYear()}.</div>`, `<span class="badge badge-gray">${lst.length}</span>`);
 }
 function hayDatosReales() { return S.movimientos.some((m) => !m.demo) || (!S.ejemplo && S.cuentas.some((c) => c.saldo != null)); }
 function diasSinExportar() { const u = S.ajustes.ultimaExportacion; return u ? Math.floor((Date.now() - u) / 864e5) : null; }
@@ -1064,6 +1135,7 @@ function movItemHTML(m) {
   if (m.empresa) tags.push('<span class="badge">Empresa</span>');
   if (m.montoCargo != null) tags.push(`<span class="badge badge-gray">Cargo ${money(m.montoCargo, 'USD')}</span>`);
   if (m.yaEnSaldo) tags.push('<span class="badge badge-gray">Ya en saldo</span>');
+  if (nCuotas(m) > 1) tags.push(`<span class="badge">${m.cuotas} cuotas de ${money(cuotaDe(m), m.moneda)}</span>`);
   if (m.demo) tags.push('<span class="badge badge-gray">Ejemplo</span>');
   const ico = m.tipo === 'ingreso' ? ICON.arrowIn : m.tipo === 'pago' ? ICON.swap : cu?.tipo === 'credito' ? ICON.card : cu?.tipo === 'billetera' ? ICON.phone : cu?.tipo === 'efectivo' ? ICON.cash : ICON.tag;
   const sign = m.tipo === 'ingreso' ? '+' : m.tipo === 'gasto' ? '−' : '';
@@ -1249,7 +1321,8 @@ function vAjustes() {
         <span>Presupuesto mensual: <b>${a.presupuesto ? money(a.presupuesto) : 'sin ingresar'}</b></span>
         <span>Gasto hormiga: <b>hasta ${money(umbralHormiga())}</b></span></div>
       <button class="btn btn-block" style="margin-top:12px" data-action="sheet-param">Editar parámetros</button>`)}
-    ${sec('Categorías', `<div class="list">${S.categorias.map((c) => `<button class="set-row" data-action="edit-cat" data-id="${c.id}"><span class="dot dot-${c.nivel}"></span><div class="row-main"><div class="row-title">${esc(c.nombre)}</div><div class="row-sub">${NIVELES[c.nivel].nombre}</div></div><span class="chev">${ICON.chevron}</span></button>`).join('')}</div>
+    ${sec('Categorías', `<div class="list">${S.categorias.map((c) => `<button class="set-row" data-action="edit-cat" data-id="${c.id}"><span class="dot dot-${c.nivel}"></span><div class="row-main"><div class="row-title">${esc(c.nombre)}</div><div class="row-sub">${NIVELES[c.nivel].nombre}${c.presupuesto ? ` · 🎯 ${money0(c.presupuesto)} al mes` : ''}</div></div><span class="chev">${ICON.chevron}</span></button>`).join('')}</div>
+      <div class="card-note">Toca una categoría para ponerle un presupuesto mensual 🎯.</div>
       <button class="btn btn-block" style="margin-top:10px" data-action="nueva-cat">+ Agregar categoría</button>${leyendaNiveles()}`)}
     ${sec('Datos de ejemplo', `<div class="card-note" style="margin-top:0">Datos ficticios para probar la app. Al borrarlos, tus cuentas vuelven a como estaban.</div>
       <div class="btn-row" style="margin-top:12px"><button class="btn" data-action="cargar-ejemplo" ${S.ejemplo ? 'disabled' : ''}>Cargar ejemplo</button><button class="btn btn-danger" data-action="borrar-ejemplo" ${S.ejemplo ? '' : 'disabled'}>Borrar ejemplo</button></div>`)}
@@ -1323,6 +1396,11 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     <div class="monto-box"><span class="monto-cur" id="monto-cur">${sym(m.moneda)}</span>
       <input name="monto" class="monto-input" inputmode="decimal" placeholder="0.00" value="${m.monto ?? ''}" aria-label="Monto">
       <div class="seg seg-mini">${['PEN', 'USD'].map((c) => `<button type="button" data-action="mov-moneda" data-v="${c}" class="${m.moneda === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
+    <label class="switch" data-show="cuotas"><input type="checkbox" name="enCuotas" ${m.cuotas > 1 ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compra en cuotas</b><small>Tu deuda sube por el total; cada mes se cobra una cuota.</small></span></label>
+    <div class="grid2" data-show="cuotas2">
+      <label class="field"><span>N.º de cuotas</span><input name="cuotas" inputmode="numeric" placeholder="Ej: 6" value="${m.cuotas > 1 ? m.cuotas : ''}"></label>
+      <label class="field"><span>Cuota al mes (opcional)</span><input name="cuotaMonto" inputmode="decimal" placeholder="Si tiene intereses" value="${m.cuotaMonto ?? ''}"></label>
+    </div>
     <label class="field" data-show="cargo"><span>Monto cargado en dólares (opcional)</span><input name="montoCargo" inputmode="decimal" placeholder="US$ 0.00" value="${m.montoCargo ?? ''}">
       <small>Compras en soles pero la tarjeta te cobra en dólares: anota aquí lo que te cargan en US$. Se guardan los dos montos.</small></label>
     <label class="field"><span>Descripción</span><input name="descripcion" value="${esc(m.descripcion)}" placeholder="¿En qué fue?" autocapitalize="sentences"></label>
@@ -1371,7 +1449,8 @@ function syncMovForm(f) {
   const chk = f.elements.yaEnSaldo;
   if (ensaldo && f.dataset.nuevo && !chk.dataset.touched) chk.checked = true;
   if (ensaldo) $('#ensaldo-fecha', f).textContent = fCorta(fechas.sort()[0]);
-  const show = { cargo, destino: tipo === 'pago', categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo };
+  const esCredito = tipo === 'gasto' && resolveCuenta(selCu)?.tipo === 'credito';
+  const show = { cargo, destino: tipo === 'pago', categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
   $$('[data-show]', f).forEach((el) => { el.hidden = !show[el.dataset.show]; });
   $('#lbl-cuenta', f).textContent = tipo === 'gasto' ? 'Pagado con' : tipo === 'ingreso' ? 'Entra a' : 'Pagas desde';
   const cu = getCuenta(selCu);
@@ -1420,6 +1499,14 @@ function guardarMov(f) {
   const mc = num(E.montoCargo.value);
   if (mc && !E.montoCargo.closest('[data-show]').hidden) m.montoCargo = round2(mc);
   m.yaEnSaldo = !E.yaEnSaldo.closest('[data-show]').hidden && E.yaEnSaldo.checked;
+  m.cuotas = null; m.cuotaMonto = null;
+  if (!E.cuotas.closest('[data-show]').hidden) {
+    const nc = parseInt(E.cuotas.value, 10);
+    if (!(nc >= 2 && nc <= 60)) { toast('Escribe el número de cuotas (2 a 60)'); E.cuotas.focus(); return; }
+    m.cuotas = nc;
+    const cm = num(E.cuotaMonto.value);
+    if (cm != null && cm > 0) m.cuotaMonto = round2(cm);
+  }
   m.fijoId = E.fijoId.value || null;
   if (tipo === 'gasto' && E.repetir && E.repetir.checked) {
     const nf = fijoBase({ descripcion: m.descripcion || getCat(m.categoriaId)?.nombre || 'Gasto fijo', monto: m.monto, moneda: m.moneda, cuentaId: m.cuentaId, categoriaId: m.categoriaId, dia: Number(m.fecha.slice(8, 10)) });
@@ -1561,12 +1648,13 @@ function guardarCuenta(f) {
 /* ----- Categoría ----- */
 function sheetCat(c) {
   const nueva = !c;
-  c = c || { id: '', nombre: '', nivel: 'moderado' };
+  c = c || { id: '', nombre: '', nivel: 'moderado', presupuesto: null };
   openSheet(`<form data-form="cat" class="form" novalidate><input type="hidden" name="id" value="${esc(c.id)}">
     ${head(nueva ? 'Nueva categoría' : 'Editar categoría')}
     <label class="field"><span>Nombre</span><input name="nombre" value="${esc(c.nombre)}"></label>
     <div class="field"><span>¿Qué tan necesaria es?</span><div class="choices">${['necesario', 'moderado', 'prescindible'].map((k) => `<label class="choice choice-txt ${c.nivel === k ? 'on' : ''}"><input type="radio" name="nivel" value="${k}" ${c.nivel === k ? 'checked' : ''} hidden><i class="dot dot-${k}"></i>&nbsp;${NIVELES[k].nombre}</label>`).join('')}</div>
       <small>Verde = necesario · Amarillo = moderado · Rojo = prescindible</small></div>
+    <label class="field"><span>🎯 Presupuesto al mes (opcional)</span><input name="presupuesto" inputmode="decimal" placeholder="Ej: 300" value="${c.presupuesto ?? ''}"><small>Te aviso cuando llegues al 80 % y te digo cuánto te queda por día.</small></label>
     <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Guardar</button>${nueva ? '' : `<button type="button" class="btn btn-danger" data-action="borrar-cat" data-id="${c.id}">Borrar categoría</button>`}</div></form>`,
   (root) => { const f = $('form', root); f.addEventListener('change', () => $$('.choice', f).forEach((l) => l.classList.toggle('on', $('input', l).checked))); });
 }
@@ -1576,7 +1664,9 @@ function guardarCat(f) {
   if (!nombre) { toast('Escribe un nombre'); return; }
   const nivel = (f.querySelector('input[name=nivel]:checked') || {}).value || 'moderado';
   const c = getCat(E.id.value);
-  if (c) Object.assign(c, { nombre, nivel }); else S.categorias.push({ id: uid(), nombre, nivel });
+  const pr = num(E.presupuesto.value);
+  const presupuesto = pr && pr > 0 ? round2(pr) : null;
+  if (c) Object.assign(c, { nombre, nivel, presupuesto }); else S.categorias.push({ id: uid(), nombre, nivel, presupuesto });
   save(); closeSheet(true); render(); toast('Categoría guardada');
 }
 
@@ -1832,7 +1922,7 @@ async function cargarEjemplo() {
   let ej;
   try { ej = await (await fetch('ejemplo.json', { cache: 'no-cache' })).json(); } catch { toast('No se pudo abrir el archivo de ejemplo'); return; }
   const ts = Date.now();
-  S.ejemplo = { cuentas: JSON.parse(JSON.stringify(S.cuentas)), ajustes: { tc: S.ajustes.tc, ahorroMensual: S.ajustes.ahorroMensual, presupuesto: S.ajustes.presupuesto, proyFecha: S.ajustes.proyFecha }, cargado: ts };
+  S.ejemplo = { categorias: JSON.parse(JSON.stringify(S.categorias)), cuentas: JSON.parse(JSON.stringify(S.cuentas)), ajustes: { tc: S.ajustes.tc, ahorroMensual: S.ajustes.ahorroMensual, presupuesto: S.ajustes.presupuesto, proyFecha: S.ajustes.proyFecha }, cargado: ts };
   for (const [id, vals] of Object.entries(ej.cuentas || {})) {
     const c = getCuenta(id);
     if (!c) continue;
@@ -1846,9 +1936,10 @@ async function cargarEjemplo() {
     S.movimientos.push({
       id: uid(), tipo: x.tipo || 'gasto', monto: x.monto, moneda: x.moneda || 'PEN', montoCargo: x.montoCargo ?? null,
       descripcion: x.descripcion || '', cuentaId: x.cuenta || null, destinoId: x.destino || null, categoriaId: x.categoria || null,
-      fecha: iso(addDays(t, x.dias || 0)), empresa: !!x.empresa, nota: '', creado: ts - 1000, demo: true,
+      fecha: iso(addDays(t, x.dias || 0)), empresa: !!x.empresa, nota: '', creado: ts - 1000, demo: true, cuotas: x.cuotas || null, cuotaMonto: x.cuotaMonto ?? null,
     });
   }
+  for (const [id, monto] of Object.entries(ej.presupuestos || {})) { const c = getCat(id); if (c) c.presupuesto = monto; }
   for (const f of ej.fijos || []) S.fijos.push(fijoBase({ ...f, cuentaId: f.cuenta || null, categoriaId: f.categoria || null, demo: true }));
   for (const p of ej.planes || []) {
     S.planes.push(planBase({ ...p, id: uid(), demo: true, fechaObjetivo: p.mesesObjetivo ? iso(new Date(t.getFullYear(), t.getMonth() + p.mesesObjetivo, 1)) : null }));
@@ -1862,6 +1953,7 @@ function borrarEjemplo() {
   S.movimientos = S.movimientos.filter((m) => !m.demo);
   S.planes = S.planes.filter((p) => !p.demo);
   S.fijos = S.fijos.filter((f) => !f.demo);
+  if (snap.categorias) S.categorias = snap.categorias;
   for (const c of S.cuentas) { const o = snap.cuentas.find((x) => x.id === c.id); if (o) Object.assign(c, o); }
   Object.assign(S.ajustes, snap.ajustes);
   S.ejemplo = null;
@@ -1937,6 +2029,7 @@ document.addEventListener('click', (e) => {
     }
     case 'pasos-siri': sheetSiri(); break;
     case 'resumen': abrirResumen(true); break;
+    case 'salud': sheetSalud(); break;
     case 'sin-gasto': {
       const h = hoyISO();
       if (diasActivos().has(h)) { toast('Hoy ya está registrado'); break; }
@@ -2081,6 +2174,98 @@ function celebrarHabitos(antes) {
 }
 
 /* ---------------- Resumen semanal (historias) ---------------- */
+/* ---------------- Presupuestos por categoría ---------------- */
+function presupuestosMes(mk = hoyMk()) {
+  const r = resumenMes(mk);
+  const t = hoyDate();
+  const fd = finDeMes(t.getFullYear(), t.getMonth());
+  const quedanDias = mk === hoyMk() ? fd - t.getDate() + 1 : 0;
+  return S.categorias.filter((c) => c.presupuesto > 0).map((c) => {
+    const g = round2(r.porCat.get(c.id)?.total || 0);
+    const uso = g / c.presupuesto;
+    const resta = round2(c.presupuesto - g);
+    return { c, g, uso, resta, porDia: quedanDias && resta > 0 ? resta / quedanDias : null };
+  }).sort((a, b) => b.uso - a.uso);
+}
+
+/* ---------------- Salud financiera (0–100) ---------------- */
+function saludFinanciera() {
+  const f = [];
+  const p = patrimonio();
+  const mk = hoyMk();
+  const r = resumenMes(mk);
+  // 1) Uso de tarjetas (cuánto del límite usas)
+  let deu = 0, lim = 0;
+  for (const c of tarjetas()) {
+    if (lineaPrincipal(c)) continue;
+    const e = estadoTarjeta(c);
+    if (!e.limite) continue;
+    const k = c.moneda === 'USD' ? (S.ajustes.tc || 0) : 1;
+    if (!k) continue;
+    deu += Math.max(0, e.deudaLinea) * k; lim += e.limite * k;
+  }
+  if (lim > 0) {
+    const u = deu / lim;
+    const pts = u <= 0.1 ? 25 : u <= 0.3 ? 20 : u <= 0.5 ? 12 : u <= 0.75 ? 6 : 0;
+    f.push({ nombre: 'Uso de tus tarjetas', pts, max: 25, txt: `Usas el ${pct(u)} de tus límites. Lo ideal: menos del 30 %.` });
+  }
+  // 2) Colchón: cuántos meses de gastos cubre tu dinero líquido
+  const meses = [mesMover(mk, -1), mesMover(mk, -2), mesMover(mk, -3)].map((x) => resumenMes(x).total).filter((v) => v > 0);
+  const prom = meses.length ? meses.reduce((a, b) => a + b, 0) / meses.length : (r.total > 0 ? (r.total / hoyDate().getDate()) * 30 : 0);
+  if (p.conSaldo && prom > 0) {
+    const col = p.neto <= 0 ? 0 : p.liq / prom;
+    const pts = p.neto <= 0 ? 0 : col >= 3 ? 20 : col >= 1 ? 14 : col >= 0.5 ? 8 : 3;
+    f.push({ nombre: 'Colchón de emergencia', pts, max: 20, txt: p.neto <= 0 ? 'Tus deudas superan tu dinero líquido.' : `Tu dinero cubre ${col.toLocaleString('es-PE', { maximumFractionDigits: 1 })} meses de gastos. Meta: 3 meses.` });
+  }
+  // 3) Gasto prescindible del mes
+  if (r.total > 0) {
+    const sh = (r.porNivel.prescindible + r.porNivel.sin) / r.total;
+    const pts = sh <= 0.1 ? 15 : sh <= 0.2 ? 11 : sh <= 0.3 ? 7 : sh <= 0.45 ? 3 : 0;
+    f.push({ nombre: 'Gasto prescindible', pts, max: 15, txt: `El ${pct(sh)} de tu gasto del mes es prescindible o sin detalle. Meta: menos del 20 %.` });
+  }
+  // 4) Balance: ingresos vs gastos del mes (o del mes pasado)
+  const rb = r.ingresos > 0 ? r : resumenMes(mesMover(mk, -1));
+  if (rb.ingresos > 0) {
+    const ah = (rb.ingresos - rb.total) / rb.ingresos;
+    const pts = ah >= 0.2 ? 15 : ah >= 0.1 ? 11 : ah >= 0 ? 7 : 0;
+    f.push({ nombre: 'Ahorro del mes', pts, max: 15, txt: ah >= 0 ? `Ahorras el ${pct(ah)} de lo que ganas. Meta: 20 % o más.` : `Gastaste ${pct(-ah)} más de lo que ganaste.` });
+  }
+  // 5) Pagos al día (gastos fijos registrados a tiempo)
+  if (S.fijos.some((x) => x.activo)) {
+    const venc = fijosMes().lst.filter((x) => x.vencido).length;
+    f.push({ nombre: 'Pagos al día', pts: venc === 0 ? 15 : venc === 1 ? 8 : 0, max: 15, txt: venc ? `Tienes ${plural(venc, 'gasto fijo vencido', 'gastos fijos vencidos')} sin registrar.` : 'Tus gastos fijos están al día.' });
+  }
+  // 6) Constancia: días con registro en las últimas 2 semanas
+  const act = diasActivos();
+  let d14 = 0;
+  for (let k = 0; k < 14; k++) if (act.has(iso(addDays(hoyDate(), -k)))) d14++;
+  f.push({ nombre: 'Constancia', pts: d14 >= 12 ? 10 : d14 >= 8 ? 7 : d14 >= 4 ? 4 : 1, max: 10, txt: `Registraste ${d14} de los últimos 14 días.` });
+  const suficiente = f.length >= 3;
+  const tot = f.reduce((a, x) => a + x.pts, 0), max = f.reduce((a, x) => a + x.max, 0);
+  const score = suficiente ? Math.round((tot / max) * 100) : null;
+  const banda = score == null ? null : score >= 80 ? { txt: 'Excelente', cls: 'ok' } : score >= 60 ? { txt: 'Bien', cls: 'bien' } : score >= 40 ? { txt: 'Regular', cls: 'warn' } : { txt: 'En riesgo', cls: 'bad' };
+  const mejora = [...f].sort((a, b) => (b.max - b.pts) - (a.max - a.pts))[0];
+  return { score, banda, factores: f, suficiente, mejora };
+}
+function anilloSalud(score, cls, size = 92) {
+  const R = 38, C = 2 * Math.PI * R, len = ((score || 0) / 100) * C;
+  return `<svg class="anillo anillo-${cls}" viewBox="0 0 92 92" width="${size}" height="${size}" role="img" aria-label="Salud financiera ${score ?? 'sin datos'} de 100">
+    <circle cx="46" cy="46" r="${R}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="8"/>
+    <circle class="arco" cx="46" cy="46" r="${R}" fill="none" stroke-width="8" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 46 46)"/>
+    <text x="46" y="52" text-anchor="middle" class="anillo-num">${score ?? '—'}</text></svg>`;
+}
+function sheetSalud() {
+  const s = saludFinanciera();
+  const filas = s.factores.map((x) => `<div class="cat-row"><div class="cat-top"><span class="name"><b>${esc(x.nombre)}</b></span><span class="val">${x.pts}/${x.max}</span></div>
+    <div class="bar" style="margin-left:0"><i class="${x.pts / x.max >= 0.7 ? 'necesario' : x.pts / x.max >= 0.4 ? 'moderado' : 'prescindible'}" style="width:${Math.max(3, (x.pts / x.max) * 100).toFixed(1)}%"></i></div>
+    <div class="row-sub" style="white-space:normal;margin-top:6px">${esc(x.txt)}</div></div>`).join('');
+  openSheet(`<div class="form">${head('Salud financiera')}
+    <div class="salud-top">${anilloSalud(s.score, s.banda?.cls || 'warn', 110)}<div><b class="salud-banda salud-${s.banda?.cls || 'warn'}">${s.banda ? s.banda.txt : 'Faltan datos'}</b><p class="muted" style="margin:4px 0 0">Un número de 0 a 100 hecho solo con tus datos. Sirve para ver tu avance mes a mes.</p></div></div>
+    <div class="list">${filas}</div>
+    ${s.mejora ? `<div class="banner"><div class="b-ico">💡</div><div><b>Lo que más te sube el puntaje</b>${esc(s.mejora.txt)}</div></div>` : ''}
+    <div class="card-note">Solo cuento lo que tienes cargado. Mientras más datos (saldos, límites, ingresos, fijos), más preciso es.</div></div>`);
+}
+
 function lunesDe(d) { return addDays(d, -((d.getDay() + 6) % 7)); }
 // Automático: el domingo muestra la semana en curso; otro día, la semana pasada completa
 function semanaAuto() {

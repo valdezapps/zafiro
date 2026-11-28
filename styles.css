@@ -655,3 +655,19 @@ svg { display: block; flex: none; }
 .h-tap { position: absolute; top: 70px; bottom: 0; z-index: 1; }
 .h-prev { left: 0; width: 30%; }
 .h-next { right: 0; width: 70%; }
+
+/* ================= SALUD / PRESUPUESTOS / CUOTAS ================= */
+.salud-card { display: block; width: 100%; text-align: left; }
+.salud-top { display: flex; align-items: center; gap: 16px; }
+.salud-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.salud-txt small { color: var(--text-2); font-size: 13px; line-height: 1.35; }
+.salud-banda { font-family: var(--serif); font-size: 22px; font-weight: 600; }
+.salud-ok { color: var(--ok-ink); } .salud-bien { color: var(--blue-3); } .salud-warn { color: var(--warn-ink); } .salud-bad { color: var(--bad-ink); }
+.anillo { flex: none; }
+.anillo .arco { transition: stroke-dasharray 0.8s ease; }
+.anillo-ok .arco { stroke: var(--ok); } .anillo-bien .arco { stroke: rgb(var(--acc2-rgb)); } .anillo-warn .arco { stroke: var(--warn); } .anillo-bad .arco { stroke: var(--bad); }
+.anillo-num { fill: var(--text); font-family: var(--serif); font-size: 26px; font-weight: 600; }
+.cat-row.presu { display: block; width: 100%; text-align: left; }
+.presu-sub { margin: 5px 0 0 19px; font-size: 12.5px; color: var(--text-2); }
+.txt-bad { color: var(--bad-ink); font-weight: 650; }
+.cat-top .val small { font-weight: 500; }

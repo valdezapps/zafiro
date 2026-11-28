@@ -22,7 +22,7 @@
       "diaPago": 28
     },
     "ripley": {
-      "saldo": 0,
+      "saldo": 899,
       "limite": 2500,
       "diaCorte": 12,
       "diaPago": 5
@@ -300,6 +300,23 @@
       "descripcion": "luz y agua",
       "cuenta": "bcp",
       "categoria": "vivienda"
+    },
+    {
+      "dias": -40,
+      "monto": 1200,
+      "descripcion": "televisor",
+      "cuenta": "cmr",
+      "categoria": "hogar",
+      "cuotas": 6
+    },
+    {
+      "dias": -20,
+      "monto": 899,
+      "descripcion": "celular",
+      "cuenta": "ripley",
+      "categoria": "telefonia",
+      "cuotas": 12,
+      "cuotaMonto": 82.5
     }
   ],
   "planes": [
@@ -350,5 +367,10 @@
       "categoria": "cuidado",
       "dia": 28
     }
-  ]
+  ],
+  "presupuestos": {
+    "comida-fuera": 300,
+    "antojos": 60,
+    "ropa": 250
+  }
 }
