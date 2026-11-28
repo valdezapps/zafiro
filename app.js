@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1953,7 +1953,7 @@ function importarArchivo(file) {
   rd.onload = () => {
     let data;
     try { data = JSON.parse(rd.result); } catch { toast('Ese archivo no es un respaldo válido'); return; }
-    if (data && data.app === 'zafiro-movimientos' && Array.isArray(data.movimientos)) { sheetAgregar(data); return; }
+    if (data && data.app === 'zafiro-movimientos' && (Array.isArray(data.movimientos) || (data.cuentas && typeof data.cuentas === 'object'))) { sheetAgregar(data); return; }
     if (!data || data.app !== 'zafiro' || !Array.isArray(data.cuentas)) { toast('Ese archivo no es un respaldo de Zafiro'); return; }
     const r = resumenDatos(data);
     const cuando = data.exportado ? `${fMedia(new Date(data.exportado))}, ${new Date(data.exportado).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}` : 'sin fecha';
@@ -1984,6 +1984,33 @@ function resumenDatos(d) {
 
 /* ----- Agregar movimientos desde un archivo (ej. armado desde capturas del banco) ----- */
 let porAgregar = [];
+let cuentasPorAgregar = [];
+// Datos de tarjetas y cuentas que trae el archivo (saldo/deuda de hoy, línea, corte, pago, estado de cuenta)
+function leerCuentasArchivo(data) {
+  const out = [];
+  for (const [id, v] of Object.entries(data.cuentas || {})) {
+    if (!v || typeof v !== 'object') continue;
+    const c = getCuenta(id);
+    const nueva = !c && v.nueva && String(v.nombre || '').trim();
+    if (!c && !nueva) continue;
+    const x = {};
+    for (const k of ['saldo', 'limite']) if (num(v[k]) != null) x[k] = round2(num(v[k]));
+    for (const k of ['diaCorte', 'diaPago']) { const d = Math.round(num(v[k]) || 0); if (d >= 1 && d <= 31) x[k] = d; }
+    if (v.ultimos4 != null) { const u = String(v.ultimos4).replace(/\D/g, '').slice(-4); if (u) x.ultimos4 = u; }
+    if (v.ec && /^\d{4}-\d{2}-\d{2}$/.test(String(v.ec.pagoFecha))) x.ec = { monto: num(v.ec.monto) != null ? round2(num(v.ec.monto)) : null, minimo: num(v.ec.minimo) != null ? round2(num(v.ec.minimo)) : null, pagoFecha: String(v.ec.pagoFecha) };
+    if (v.nota) x.nota = String(v.nota).slice(0, 200);
+    const base = c || { nombre: String(v.nombre).trim().slice(0, 40), tipo: ['debito', 'credito', 'efectivo'].includes(v.tipo) ? v.tipo : 'debito', moneda: v.moneda === 'USD' ? 'USD' : 'PEN' };
+    const cur = base.moneda;
+    const det = [];
+    if (x.saldo != null) det.push(`${base.tipo === 'credito' ? 'Deuda' : 'Saldo'} ${money(x.saldo, cur)}${c && c.saldo != null ? ` (antes ${money(saldoActual(c), cur)})` : ''}`);
+    if (x.limite != null) det.push(`Línea ${money(x.limite, cur)}`);
+    if (x.diaCorte) det.push(`corta el ${x.diaCorte}`);
+    if (x.diaPago) det.push(`pagas el ${x.diaPago}`);
+    if (x.ec) det.push(`${x.ec.monto != null ? `a pagar ${money(x.ec.monto, cur)} · ` : ''}${x.ec.minimo != null ? `mínimo ${money(x.ec.minimo, cur)} · ` : ''}hasta el ${fCorta(x.ec.pagoFecha)}`);
+    out.push({ id, nueva: !c, base, vals: x, det: det.join(' · ') });
+  }
+  return out;
+}
 function sheetAgregar(data) {
   const cats = (desc) => { const dn = norm(desc); if (!dn) return null; const prev = [...S.movimientos].reverse().find((m) => m.categoriaId && norm(m.descripcion) === dn && getCat(m.categoriaId)); return prev ? prev.categoriaId : null; };
   porAgregar = data.movimientos.map((x) => {
@@ -2001,28 +2028,46 @@ function sheetAgregar(data) {
     m.dup = S.movimientos.some((o) => o.fecha === m.fecha && o.monto === m.monto && o.cuentaId === m.cuentaId && norm(o.descripcion) === norm(m.descripcion));
     return m;
   }).filter((m) => m.monto > 0 && m.fecha).sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
-  if (!porAgregar.length) { toast('El archivo no tiene movimientos válidos'); return; }
+  cuentasPorAgregar = leerCuentasArchivo(data);
+  if (!porAgregar.length && !cuentasPorAgregar.length) { toast('El archivo no tiene movimientos válidos'); return; }
+  const filasC = cuentasPorAgregar.map((k, i) => `<label class="row">
+      <input type="checkbox" name="selc" value="${i}" checked style="width:22px;height:22px;accent-color:#2f6bff;flex:none">
+      <div class="row-main"><div class="row-title">${esc(k.base.nombre)}${k.vals.ultimos4 ? ` <span class="muted">•••• ${esc(k.vals.ultimos4)}</span>` : ''}</div>
+        <div class="row-sub">${esc(k.det)}</div>
+        ${k.nueva ? '<div class="tags"><span class="badge badge-blue">Cuenta nueva</span></div>' : ''}${k.vals.nota ? `<div class="row-sub">${esc(k.vals.nota)}</div>` : ''}</div></label>`).join('');
   const filas = porAgregar.map((m, i) => `<label class="row">
       <input type="checkbox" name="sel" value="${i}" ${m.dup ? '' : 'checked'} style="width:22px;height:22px;accent-color:#2f6bff;flex:none">
       <div class="row-main"><div class="row-title">${esc(m.descripcion || '(sin descripción)')}</div>
         <div class="row-sub">${fCorta(m.fecha)} · ${esc(nombreCuenta(m.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(m.categoriaId)?.nombre || 'Por confirmar')}</div>
         ${m.dup ? '<div class="tags"><span class="badge badge-warn">Ya lo tienes registrado</span></div>' : ''}</div>
       <div class="row-end">${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}${m.montoCargo != null ? `<small>cargo ${money(m.montoCargo, 'USD')}</small>` : ''}</div></label>`).join('');
-  openSheet(`<form data-form="agregar" class="form" novalidate>${head('Agregar movimientos')}
-    <div class="banner"><div class="b-ico">${ICON.list}</div><div><b>${plural(porAgregar.length, 'movimiento', 'movimientos')} en el archivo</b>${data.nota ? esc(data.nota) : 'Revisa la lista. Desmarca lo que no quieras agregar.'}</div></div>
+  openSheet(`<form data-form="agregar" class="form" novalidate>${head(cuentasPorAgregar.length ? 'Agregar a tu app' : 'Agregar movimientos')}
+    <div class="banner"><div class="b-ico">${ICON.list}</div><div><b>${[cuentasPorAgregar.length ? plural(cuentasPorAgregar.length, 'tarjeta o cuenta', 'tarjetas o cuentas') : '', porAgregar.length ? plural(porAgregar.length, 'movimiento', 'movimientos') : ''].filter(Boolean).join(' y ')} en el archivo</b>${data.nota ? esc(data.nota) : 'Revisa la lista. Desmarca lo que no quieras agregar.'}</div></div>
+    ${filasC ? `<div class="sec-title" style="margin:14px 2px 6px">Datos de tus tarjetas y cuentas</div><div class="card-note" style="margin:0 2px 8px">Se actualizan con lo que dice tu banco hoy. Desmarca lo que no quieras cambiar.</div><div class="day-group">${filasC}</div>` : ''}
+    ${porAgregar.length ? `${filasC ? `<div class="sec-title" style="margin:14px 2px 6px">Movimientos (${porAgregar.length})</div>` : ''}
     <label class="switch"><input type="checkbox" name="yaEnSaldo" checked><span class="switch-ui"></span><span class="switch-txt"><b>Ya están incluidos en mis saldos actuales</b><small>Déjalo activado si ya cargaste la deuda y los saldos de hoy: así se guardan para tus análisis sin descontarlos dos veces.</small></span></label>
-    <div class="day-group">${filas}</div>
-    <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Agregar seleccionados</button></div></form>`);
+    <div class="day-group">${filas}</div>` : ''}
+    <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Agregar seleccionados</button></div>
+    <div class="card-note" style="text-align:center">Se suma a lo que ya tienes. No borra nada.</div></form>`);
 }
 function guardarAgregar(f) {
   const sel = $$('input[name=sel]:checked', f).map((el) => porAgregar[Number(el.value)]).filter(Boolean);
-  if (!sel.length) { toast('No marcaste ningún movimiento'); return; }
-  const ya = f.elements.yaEnSaldo.checked;
+  const selC = $$('input[name=selc]:checked', f).map((el) => cuentasPorAgregar[Number(el.value)]).filter(Boolean);
+  if (!sel.length && !selC.length) { toast('No marcaste nada'); return; }
+  const ya = f.elements.yaEnSaldo ? f.elements.yaEnSaldo.checked : true;
   const ts = Date.now();
   sel.forEach((m, i) => { const { dup, ...x } = m; S.movimientos.push({ ...x, id: uid(), creado: ts + i, demo: false, yaEnSaldo: ya }); });
-  porAgregar = [];
-  save(); closeSheet(true); ui.tab = 'movimientos'; render(); window.scrollTo(0, 0);
-  toast(`${plural(sel.length, 'movimiento agregado', 'movimientos agregados')} ✓`);
+  // El saldo de hoy ya incluye estos movimientos: su fecha de carga queda después de ellos
+  const tsSaldo = ts + sel.length + 1;
+  for (const k of selC) {
+    let c = getCuenta(k.id);
+    if (!c) { c = cuentaBase({ id: k.id, ...k.base, custom: true }); S.cuentas.push(c); }
+    Object.assign(c, k.vals);
+    if ('saldo' in k.vals) c.saldoTs = tsSaldo;
+  }
+  porAgregar = []; cuentasPorAgregar = [];
+  save(); closeSheet(true); ui.tab = sel.length ? 'movimientos' : 'inicio'; render(); window.scrollTo(0, 0);
+  toast([selC.length ? plural(selC.length, 'tarjeta o cuenta actualizada', 'tarjetas o cuentas actualizadas') : '', sel.length ? plural(sel.length, 'movimiento agregado', 'movimientos agregados') : ''].filter(Boolean).join(' · ') + ' ✓');
 }
 
 /* ---------------- Datos de ejemplo ---------------- */

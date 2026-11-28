@@ -1,6 +1,6 @@
 /* Zafiro · service worker: guarda la app en el iPhone para que abra sin internet.
    Solo guarda los archivos de la app. Tus datos NO pasan por aquí: viven en localStorage. */
-const CACHE = 'zafiro-v15';
+const CACHE = 'zafiro-v16';
 const ARCHIVOS = [
   './',
   './index.html',

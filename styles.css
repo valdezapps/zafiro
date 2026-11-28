@@ -679,3 +679,8 @@ svg { display: block; flex: none; }
 .cuota-prev span { display: block; font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
 .cuota-prev b { font-family: var(--serif); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .cuota-prev small { grid-column: 1 / -1; }
+
+/* Agregar desde archivo: secciones y cuentas nuevas */
+.sec-title { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); }
+.badge-blue { background: rgba(var(--acc-rgb, 47, 107, 255), 0.14); color: rgb(var(--acc-rgb, 47, 107, 255)); }
+form[data-form="agregar"] .row-sub { white-space: normal; }
