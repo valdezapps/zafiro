@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.8.3';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -526,6 +526,11 @@ function fijosMes(mk = hoyMk()) {
 /* ----- Planes ----- */
 function ahorradoPlan(p) {
   if (p.modo === 'neto') { const pt = patrimonio(); return pt.conSaldo ? Math.max(0, pt.neto) : 0; }
+  if (p.modo === 'cuenta') { // lo que hay hoy en la cuenta elegida (ej. tu cuenta de ahorro vivienda)
+    const c = getCuenta(p.cuentaId); const sa = c ? saldoActual(c) : null;
+    if (sa == null) return 0;
+    return Math.max(0, c.moneda === 'USD' ? (S.ajustes.tc ? sa * S.ajustes.tc : 0) : sa);
+  }
   return Number(p.ahorrado) || 0;
 }
 // Ahorro mensual: se cuenta como un aporte en el día del mes que eliges (por defecto, el 30)
@@ -1116,6 +1121,7 @@ function planCardHTML(pl, compacto = false) {
   if (ip.falta > 0) facts.push(`<span>Te faltan <b>${money(ip.falta)}</b></span>`);
   else if (ip.meta) facts.push('<span><b>¡Meta alcanzada!</b> 🎉</span>');
   if (pl.modo === 'neto') facts.push('<span>Usa tu saldo de ahorro neto (líquido − deudas)</span>');
+  if (pl.modo === 'cuenta') facts.push(`<span>Usa el saldo de <b>${esc(nombreCuenta(pl.cuentaId) || 'una cuenta que ya no existe')}</b></span>`);
   if (ip.llegada) {
     const fl = (d) => `${d.getDate()} ${MESES_C[d.getMonth()]} ${d.getFullYear()}`;
     facts.push(`<span>A tu ritmo (${money(S.ajustes.ahorroMensual)}/mes, el día ${diaAhorro()}) llegas el <b>${fl(ip.llegada)}</b>, con tu aporte n.º ${ip.nAportes}: tendrías <b>${money(ip.totalLlegada)}</b>${ip.totalLlegada > ip.meta ? ` (${money(ip.totalLlegada - ip.meta)} más que la meta)` : ''} · estimado</span>`);
@@ -1791,13 +1797,14 @@ function sheetPlan(p) {
     <label class="field"><span>Motivo (¿para qué?)</span><textarea name="motivo" placeholder="Escribe tu motivo">${esc(p.motivo)}</textarea></label>
     <label class="field"><span>Meta (S/)</span><input name="meta" inputmode="decimal" value="${p.meta ?? ''}"></label>
     <div class="field"><span>¿Cómo se mide lo ahorrado?</span>
-      <select name="modo"><option value="manual" ${p.modo === 'manual' ? 'selected' : ''}>Con mis aportes manuales</option><option value="neto" ${p.modo === 'neto' ? 'selected' : ''}>Con mi saldo de ahorro neto</option></select></div>
+      <select name="modo"><option value="manual" ${p.modo === 'manual' ? 'selected' : ''}>Con mis aportes manuales</option><option value="neto" ${p.modo === 'neto' ? 'selected' : ''}>Con mi saldo de ahorro neto</option><option value="cuenta" ${p.modo === 'cuenta' ? 'selected' : ''}>Con el saldo de una cuenta</option></select></div>
+    <label class="field" data-modo="cuenta"><span>¿Qué cuenta?</span><select name="cuentaId"><option value="">Elige la cuenta</option>${S.cuentas.filter((c) => c.activa && (c.tipo === 'debito' || c.tipo === 'efectivo')).map((c) => `<option value="${c.id}" ${p.cuentaId === c.id ? 'selected' : ''}>${esc(c.nombre)}${c.ultimos4 ? ` •${esc(c.ultimos4)}` : ''}</option>`).join('')}</select><small>Lo que depositas ahí es ahorro, no gasto. La meta avanza sola con el saldo de esa cuenta.</small></label>
     <label class="field" data-modo="manual"><span>Ya ahorrado (S/)</span><input name="ahorrado" inputmode="decimal" value="${p.ahorrado ?? 0}"></label>
     <label class="field"><span>Fecha objetivo (opcional)</span><input type="date" name="fechaObjetivo" min="${hoyISO()}" value="${esc(p.fechaObjetivo || '')}"></label>
     <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Guardar plan</button>${nuevo ? '' : `<button type="button" class="btn btn-danger" data-action="borrar-plan" data-id="${p.id}">Borrar plan</button>`}</div></form>`,
   (root) => {
     const f = $('form', root);
-    const sync = () => { $('[data-modo]', f).hidden = f.elements.modo.value !== 'manual'; };
+    const sync = () => { $$('[data-modo]', f).forEach((el) => { el.hidden = el.dataset.modo !== f.elements.modo.value; }); };
     sync(); f.addEventListener('change', sync); f.addEventListener('input', () => { sheetDirty = true; });
   });
 }
@@ -1807,7 +1814,8 @@ function guardarPlan(f) {
   const meta = num(E.meta.value);
   if (!nombre) { toast('Escribe un nombre'); return; }
   if (!meta || meta <= 0) { toast('Escribe la meta'); return; }
-  const datos = { nombre, motivo: E.motivo.value.trim(), icono: E.icono.value, meta: round2(meta), modo: E.modo.value, ahorrado: round2(num(E.ahorrado.value) || 0), fechaObjetivo: E.fechaObjetivo.value || null };
+  if (E.modo.value === 'cuenta' && !E.cuentaId.value) { toast('Elige la cuenta'); return; }
+  const datos = { cuentaId: E.modo.value === 'cuenta' ? E.cuentaId.value : null, nombre, motivo: E.motivo.value.trim(), icono: E.icono.value, meta: round2(meta), modo: E.modo.value, ahorrado: round2(num(E.ahorrado.value) || 0), fechaObjetivo: E.fechaObjetivo.value || null };
   const p = getPlan(E.id.value);
   const antes = p ? metaCumplida(p) : false;
   if (p) Object.assign(p, datos); else S.planes.push(planBase(datos));
