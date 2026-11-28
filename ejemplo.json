@@ -307,7 +307,9 @@
       "descripcion": "televisor",
       "cuenta": "cmr",
       "categoria": "hogar",
-      "cuotas": 6
+      "cuotas": 6,
+      "tea": 60,
+      "cuotaModo": "tea"
     },
     {
       "dias": -20,
@@ -316,7 +318,8 @@
       "cuenta": "ripley",
       "categoria": "telefonia",
       "cuotas": 12,
-      "cuotaMonto": 82.5
+      "cuotaMonto": 82.5,
+      "cuotaModo": "cuota"
     }
   ],
   "planes": [

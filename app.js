@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -135,7 +135,25 @@ const CATS_BASE = [
   { id: 'entretenimiento', nombre: 'Salidas y entretenimiento', nivel: 'prescindible' },
   { id: 'suscripciones', nombre: 'Suscripciones', nivel: 'prescindible' },
   { id: 'impulso', nombre: 'Compras por impulso', nivel: 'prescindible' },
+  // v2: más categorías de finanzas personales
+  { id: 'alquiler', nombre: 'Alquiler o hipoteca', nivel: 'necesario' },
+  { id: 'auto', nombre: 'Auto: gasolina, mantenimiento, SOAT', nivel: 'necesario' },
+  { id: 'seguros', nombre: 'Seguros', nivel: 'necesario' },
+  { id: 'deudas', nombre: 'Préstamos y deudas', nivel: 'necesario' },
+  { id: 'impuestos', nombre: 'Impuestos y trámites', nivel: 'necesario' },
+  { id: 'hijos', nombre: 'Hijos y guardería', nivel: 'necesario' },
+  { id: 'familia', nombre: 'Apoyo a la familia', nivel: 'moderado' },
+  { id: 'mascotas', nombre: 'Mascotas', nivel: 'moderado' },
+  { id: 'deporte', nombre: 'Gimnasio y deporte', nivel: 'moderado' },
+  { id: 'tecnologia', nombre: 'Tecnología y gadgets', nivel: 'moderado' },
+  { id: 'donaciones', nombre: 'Donaciones e iglesia', nivel: 'moderado' },
+  { id: 'cursos', nombre: 'Cursos y libros', nivel: 'moderado' },
+  { id: 'viajes', nombre: 'Viajes y vacaciones', nivel: 'prescindible' },
+  { id: 'bares', nombre: 'Bares y tragos', nivel: 'prescindible' },
+  { id: 'apuestas', nombre: 'Apuestas y juegos', nivel: 'prescindible' },
+  { id: 'otros', nombre: 'Otros', nivel: 'moderado' },
 ];
+const CATS_VERSION = 2;
 const NIVELES = {
   necesario: { nombre: 'Necesario', color: '#0ca30c' },
   moderado: { nombre: 'Moderado', color: '#fab219' },
@@ -172,7 +190,7 @@ function estadoInicial() {
     planes: [planDepto()],
     fijos: [],
     sinGasto: [],
-    ajustes: { tc: null, ahorroMensual: null, umbralHormiga: 20, presupuesto: null, ultimaExportacion: null, proyFecha: null, abrirEnGasto: false, tema: 'zafiro' },
+    ajustes: { tc: null, ahorroMensual: null, umbralHormiga: 20, presupuesto: null, ultimaExportacion: null, proyFecha: null, abrirEnGasto: false, tema: 'zafiro', catsVersion: 2 },
     ejemplo: null,
   };
 }
@@ -200,12 +218,19 @@ function normalizar(raw) {
       categoriaId: m.categoriaId || null, fecha: String(m.fecha).slice(0, 10), empresa: !!m.empresa,
       nota: String(m.nota || ''), creado: Number(m.creado) || Date.now(), demo: !!m.demo, yaEnSaldo: !!m.yaEnSaldo, fijoId: m.fijoId || null,
       cuotas: parseInt(m.cuotas, 10) > 1 ? parseInt(m.cuotas, 10) : null, cuotaMonto: typeof m.cuotaMonto === 'number' ? m.cuotaMonto : null,
+      tea: typeof m.tea === 'number' ? m.tea : null, cuotaModo: ['tea', 'cuota', 'sin'].includes(m.cuotaModo) ? m.cuotaModo : null,
     }));
   }
   if (Array.isArray(raw.planes)) s.planes = raw.planes.map((p) => planBase({ ...p }));
   if (Array.isArray(raw.fijos)) s.fijos = raw.fijos.filter((f) => f && typeof f === 'object').map((f) => fijoBase({ ...f }));
   s.sinGasto = Array.isArray(raw.sinGasto) ? raw.sinGasto.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
   s.ajustes = { ...base.ajustes, ...(raw.ajustes || {}) };
+  // Agregar una sola vez las categorías nuevas (sin tocar las que ya tienes ni revivir las que borraste antes)
+  if ((Number(raw.ajustes && raw.ajustes.catsVersion) || 1) < CATS_VERSION) {
+    const nuevas = ['alquiler', 'auto', 'seguros', 'deudas', 'impuestos', 'hijos', 'familia', 'mascotas', 'deporte', 'tecnologia', 'donaciones', 'cursos', 'viajes', 'bares', 'apuestas', 'otros'];
+    for (const id of nuevas) if (!s.categorias.some((c) => c.id === id)) { const b = CATS_BASE.find((c) => c.id === id); if (b) s.categorias.push({ ...b, presupuesto: null }); }
+    s.ajustes.catsVersion = CATS_VERSION;
+  }
   s.ejemplo = raw.ejemplo || null;
   return s;
 }
@@ -256,7 +281,7 @@ function efectoEn(m, c) {
     rel = true;
     const a = montoEn(m, c);
     if (a == null) return null;
-    if (m.tipo === 'gasto') d += cred ? a : -a;
+    if (m.tipo === 'gasto') { const t = nCuotas(m) > 1 ? (a * cuotaDe(m) * nCuotas(m)) / m.monto : a; d += cred ? t : -t; }
     else if (m.tipo === 'ingreso') d += cred ? -a : a;
     else if (m.tipo === 'pago') d += cred ? a : -a;
   }
@@ -312,6 +337,26 @@ function ciclo(c) {
 const nCuotas = (m) => (m.tipo === 'gasto' && m.cuotas > 1 ? m.cuotas : 1);
 const fechaCuota = (m, k) => { const d = fromISO(m.fecha); return fechaDia(d.getFullYear(), d.getMonth() + k, d.getDate()); };
 const cuotaDe = (m) => (m.cuotaMonto != null ? m.cuotaMonto : m.monto / nCuotas(m)); // en la moneda de la compra
+// Cuota fija como la calcula el banco: tasa efectiva anual → mensual, sistema francés
+function calcCuota(P, n, teaPct) {
+  const tem = Math.pow(1 + teaPct / 100, 1 / 12) - 1;
+  if (!(tem > 0)) return P / n;
+  return (P * tem) / (1 - Math.pow(1 + tem, -n));
+}
+// Cada movimiento como "partes" con su fecha: una compra en cuotas aparece como una cuota en cada mes
+function partes(desde, hasta, filtro = () => true) {
+  const out = [];
+  for (const m of S.movimientos) {
+    if (!filtro(m)) continue;
+    const n = nCuotas(m);
+    if (n > 1) {
+      const c = cuotaDe(m);
+      for (let k = 0; k < n; k++) { const f = iso(fechaCuota(m, k)); if (f >= desde && f <= hasta) out.push({ m, fecha: f, monto: c, k: k + 1, n }); }
+    } else if (m.fecha >= desde && m.fecha <= hasta) out.push({ m, fecha: m.fecha, monto: m.monto, k: 0, n: 1 });
+  }
+  return out;
+}
+const partesMes = (mk) => partes(`${mk}-01`, `${mk}-31`);
 function cuotasActivas() {
   const hoy = hoyISO();
   const out = [];
@@ -413,14 +458,14 @@ function resumenMes(mk) {
     total: 0, usdSinConv: 0, n: 0, ingresos: 0, porCat: new Map(), porNivel: { necesario: 0, moderado: 0, prescindible: 0, sin: 0 },
     porCuenta: new Map(), hormiga: { total: 0, n: 0, items: new Map() }, empresa: { total: 0, n: 0 }, mayor: null, porConfirmar: 0, dias: new Map(),
   };
-  for (const m of S.movimientos) {
-    if (mesKey(m.fecha) !== mk) continue;
-    const v = toPEN(m);
+  for (const pt of partesMes(mk)) {
+    const m = pt.m;
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda });
     if (m.empresa) { if (m.tipo === 'gasto') { r.empresa.n++; if (v != null) r.empresa.total += v; } continue; }
     if (m.tipo === 'ingreso') { if (v != null) r.ingresos += v; continue; }
     if (m.tipo !== 'gasto') continue;
-    if (!m.cuentaId || !m.categoriaId) r.porConfirmar++;
-    if (v == null) { r.usdSinConv += m.monto; continue; }
+    if ((!m.cuentaId || !m.categoriaId) && pt.k <= 1) r.porConfirmar++;
+    if (v == null) { r.usdSinConv += pt.monto; continue; }
     r.total += v; r.n++;
     const cat = getCat(m.categoriaId);
     const key = cat ? cat.id : '_pc';
@@ -432,22 +477,23 @@ function resumenMes(mk) {
     const ck = cu ? cu.id : '_pc';
     const pcu = r.porCuenta.get(ck) || { nombre: cu ? cu.nombre : 'Por confirmar', total: 0, n: 0 };
     pcu.total += v; pcu.n++; r.porCuenta.set(ck, pcu);
-    if (v > 0 && v <= umbralHormiga()) {
+    if (!pt.k && v > 0 && v <= umbralHormiga()) {
       r.hormiga.total += v; r.hormiga.n++;
       const k = norm(m.descripcion) || '(sin descripción)';
       const it = r.hormiga.items.get(k) || { nombre: m.descripcion || '(sin descripción)', total: 0, n: 0 };
       it.total += v; it.n++; r.hormiga.items.set(k, it);
     }
     if (!r.mayor || v > r.mayor.v) r.mayor = { m, v };
-    r.dias.set(m.fecha, (r.dias.get(m.fecha) || 0) + v);
+    r.dias.set(pt.fecha, (r.dias.get(pt.fecha) || 0) + v);
   }
   return r;
 }
 function gastoHasta(mk, dia) {
   let t = 0;
-  for (const m of S.movimientos) {
-    if (m.tipo !== 'gasto' || m.empresa || mesKey(m.fecha) !== mk || Number(m.fecha.slice(8, 10)) > dia) continue;
-    const v = toPEN(m); if (v != null) t += v;
+  for (const pt of partesMes(mk)) {
+    const m = pt.m;
+    if (m.tipo !== 'gasto' || m.empresa || Number(pt.fecha.slice(8, 10)) > dia) continue;
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda }); if (v != null) t += v;
   }
   return t;
 }
@@ -795,6 +841,7 @@ function vInicio() {
     fijosHTML(),
     pagosHTML(p),
     tarjetasHTML(),
+    mejorTarjetaHTML(),
     cuotasHTML(),
     categoriasMesHTML(r),
     presupuestosHTML(),
@@ -874,6 +921,28 @@ function presupuestosHTML() {
   }).join('');
   return sec('🎯 Presupuestos del mes', `${filas}<div class="card-note">Total: ${money(totG)} de ${money(totP)} presupuestados.</div>`, `<span class="badge ${totG > totP ? 'badge-bad' : 'badge-gray'}">${pct(totP ? totG / totP : 0)}</span>`);
 }
+function mejorTarjetaHoy() {
+  const t = hoyDate();
+  const out = [];
+  for (const c of tarjetas()) {
+    if (!c.diaCorte || !c.diaPago) continue;
+    let corte = fechaDia(t.getFullYear(), t.getMonth(), c.diaCorte);
+    if (corte < t) corte = fechaDia(t.getFullYear(), t.getMonth() + 1, c.diaCorte);
+    const pago = fechaDia(corte.getFullYear(), corte.getMonth() + (c.diaPago > c.diaCorte ? 0 : 1), c.diaPago);
+    const e = estadoTarjeta(c);
+    if (e.cupo != null && e.cupo <= 0) continue;
+    out.push({ c, corte, pago, dias: diasEntre(t, pago), cupo: e.cupo });
+  }
+  return out.sort((a, b) => b.dias - a.dias);
+}
+function mejorTarjetaHTML() {
+  const lst = mejorTarjetaHoy();
+  if (lst.length < 2) return '';
+  const filas = lst.slice(0, 3).map((x, i) => `<div class="row"><div class="ico">${i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉'}</div>
+    <div class="row-main"><div class="row-title">${esc(x.c.nombre)}</div><div class="row-sub">Corta el ${fCorta(x.corte)} · pagas el ${fCorta(x.pago)}${x.cupo != null ? ` · cupo ${money0(x.cupo, x.c.moneda)}` : ''}</div></div>
+    <div class="row-end">${x.dias}<small>días</small></div></div>`).join('');
+  return sec('💡 ¿Con qué tarjeta compras hoy?', `${filas}<div class="card-note">Te da más días para pagar sin intereses (si pagas el total del estado de cuenta). Comprar justo después del corte es lo que más tiempo te da.</div>`);
+}
 function cuotasHTML() {
   const lst = cuotasActivas();
   if (!lst.length) return '';
@@ -881,7 +950,7 @@ function cuotasHTML() {
   lst.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda }) || 0; });
   const fin = lst.reduce((a, x) => (x.fin > a ? x.fin : a), lst[0].fin);
   const filas = lst.map((x) => `<button class="row" data-action="edit-mov" data-id="${x.m.id}"><div class="row-main"><div class="row-title">${esc(x.m.descripcion || 'Compra en cuotas')}</div>
-    <div class="row-sub">${esc(nombreCuenta(x.m.cuentaId) || '')} · cuota ${Math.min(x.n, x.pagadas + 1)} de ${x.n} · termina ${MESES_C[x.fin.getMonth()]} ${x.fin.getFullYear()}</div>
+    <div class="row-sub">${esc(nombreCuenta(x.m.cuentaId) || '')} · cuota ${Math.min(x.n, x.pagadas + 1)} de ${x.n} · termina ${MESES_C[x.fin.getMonth()]} ${x.fin.getFullYear()}${x.cuota * x.n - x.m.monto > 0.5 ? ` · intereses ${money(x.cuota * x.n - x.m.monto, x.m.moneda)}` : ''}</div>
     <div class="bar" style="margin-left:0"><i class="azul" style="width:${((x.pagadas / x.n) * 100).toFixed(1)}%"></i></div></div>
     <div class="row-end">${money(x.cuota, x.m.moneda)}<small>al mes</small></div></button>`).join('');
   return sec('💳 Compras en cuotas', `${filas}<div class="card-note">Pagas <b>${money(mesPEN)}</b> al mes en cuotas · libre de cuotas en ${MESES[fin.getMonth()]} ${fin.getFullYear()}.</div>`, `<span class="badge badge-gray">${lst.length}</span>`);
@@ -964,7 +1033,7 @@ function tarjetaHTML(e) {
   if (e.cy && e.cicloActual && e.cicloActual.n) foot.push(`<span>Consumos desde el corte del ${fCorta(e.cy.corte)}: <b>${money(e.cicloActual.total, c.moneda)}</b></span>`);
   if (!e.cy) foot.push('<span class="muted">Agrega día de corte y de pago para ver tus fechas</span>');
   return `<button class="tcard wallet" style="${estiloTarjeta(c)}" data-action="edit-cuenta" data-id="${c.id}">
-    <div class="tcard-head"><span class="tcard-id"><span class="chip"></span><span class="tcard-name">${esc(c.nombre)}</span></span><span class="badge badge-gray">${c.moneda}${c.compraPEN ? ' · compras en S/' : ''}</span></div>
+    <div class="tcard-head"><span class="tcard-id"><span class="chip-oro"></span><span class="tcard-name">${esc(c.nombre)}</span></span><span class="badge badge-gray">${c.moneda}${c.compraPEN ? ' · compras en S/' : ''}</span></div>
     ${c.ultimos4 ? `<div class="wallet-num">•••• •••• •••• ${esc(c.ultimos4)}</div>` : ''}
     ${e.compartida ? `<div class="usage-lbl">Comparte límite con ${e.miembros.filter((m) => m.id !== c.id).map((x) => esc(x.nombre)).join(', ')} · deuda propia</div>` : ''}
     <div class="tcard-grid">
@@ -1103,8 +1172,7 @@ function consejosHTML(n) {
 /* ---------------- MOVIMIENTOS ---------------- */
 function filtrarMovs() {
   const q = norm(ui.q);
-  return S.movimientos.filter((m) => {
-    if (!q && mesKey(m.fecha) !== ui.mesMov) return false;
+  const ok = S.movimientos.filter((m) => {
     if (ui.filtro === 'empresa') { if (!m.empresa) return false; }
     else {
       if (m.empresa) return false;
@@ -1118,9 +1186,20 @@ function filtrarMovs() {
       if (!hay.includes(q)) return false;
     }
     return true;
-  }).sort((a, b) => (a.fecha === b.fecha ? b.creado - a.creado : a.fecha < b.fecha ? 1 : -1));
+  });
+  const items = [];
+  for (const m of ok) {
+    const n = nCuotas(m);
+    if (n > 1) {
+      for (let k = 0; k < n; k++) { const f = iso(fechaCuota(m, k)); if (q || mesKey(f) === ui.mesMov) items.push({ m, fecha: f, monto: cuotaDe(m), k: k + 1, n }); }
+    } else if (q || mesKey(m.fecha) === ui.mesMov) items.push({ m, fecha: m.fecha, monto: m.monto, k: 0, n: 1 });
+  }
+  return items.sort((a, b) => (a.fecha === b.fecha ? b.m.creado - a.m.creado : a.fecha < b.fecha ? 1 : -1));
 }
-function movItemHTML(m) {
+function movItemHTML(it) {
+  const m = it.m || it;
+  const k = it.k || 0;
+  const montoVer = it.m ? it.monto : m.monto;
   const cu = getCuenta(m.cuentaId);
   const cat = getCat(m.categoriaId);
   const tags = [];
@@ -1128,35 +1207,39 @@ function movItemHTML(m) {
   if (m.tipo === 'gasto') {
     sub = `${cu ? esc(cu.nombre) : 'Cuenta por confirmar'} · ${cat ? esc(cat.nombre) : 'Categoría por confirmar'}`;
     if (!cu || !cat) tags.push('<span class="badge badge-warn">Por confirmar</span>');
-    const v = toPEN(m);
-    if (v != null && v > 0 && v <= umbralHormiga() && !m.empresa) tags.push('<span class="badge badge-gray">🐜 Hormiga</span>');
+    const v = toPEN({ monto: montoVer, moneda: m.moneda });
+    if (!k && v != null && v > 0 && v <= umbralHormiga() && !m.empresa) tags.push('<span class="badge badge-gray">🐜 Hormiga</span>');
   } else if (m.tipo === 'ingreso') sub = `Ingreso a ${cu ? esc(cu.nombre) : 'cuenta por confirmar'}`;
   else sub = `${cu ? esc(cu.nombre) : 'Origen por confirmar'} → ${esc(nombreCuenta(m.destinoId) || 'tarjeta')}`;
   if (m.empresa) tags.push('<span class="badge">Empresa</span>');
   if (m.montoCargo != null) tags.push(`<span class="badge badge-gray">Cargo ${money(m.montoCargo, 'USD')}</span>`);
   if (m.yaEnSaldo) tags.push('<span class="badge badge-gray">Ya en saldo</span>');
-  if (nCuotas(m) > 1) tags.push(`<span class="badge">${m.cuotas} cuotas de ${money(cuotaDe(m), m.moneda)}</span>`);
+  if (k) {
+    tags.push(`<span class="badge">💳 Cuota ${k} de ${it.n}</span>`);
+    if (it.fecha > hoyISO()) tags.push('<span class="badge badge-gray">Programada</span>');
+    if (k === 1) tags.push(`<span class="badge badge-gray">Compra de ${money(m.monto, m.moneda)}</span>`);
+  }
   if (m.demo) tags.push('<span class="badge badge-gray">Ejemplo</span>');
   const ico = m.tipo === 'ingreso' ? ICON.arrowIn : m.tipo === 'pago' ? ICON.swap : cu?.tipo === 'credito' ? ICON.card : cu?.tipo === 'billetera' ? ICON.phone : cu?.tipo === 'efectivo' ? ICON.cash : ICON.tag;
   const sign = m.tipo === 'ingreso' ? '+' : m.tipo === 'gasto' ? '−' : '';
   const cls = m.tipo === 'ingreso' ? 'amt-ingreso' : m.tipo === 'pago' ? 'amt-pago' : '';
   return `<button class="row" data-action="edit-mov" data-id="${m.id}">
     <div class="ico">${ico}</div>
-    <div class="row-main"><div class="row-title">${esc(m.descripcion || (m.tipo === 'pago' ? 'Pago de tarjeta' : '(sin descripción)'))}</div><div class="row-sub">${sub}</div>${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
-    <div class="row-end ${cls}">${sign}${money(m.monto, m.moneda)}</div></button>`;
+    <div class="row-main"><div class="row-title">${esc(m.descripcion || (m.tipo === 'pago' ? 'Pago de tarjeta' : '(sin descripción)'))}${k ? ` · cuota ${k}/${it.n}` : ''}</div><div class="row-sub">${sub}</div>${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
+    <div class="row-end ${cls}">${sign}${money(montoVer, m.moneda)}</div></button>`;
 }
 function listaMovsHTML() {
   const movs = filtrarMovs();
   if (!movs.length) return `<div class="empty"><div class="e-ico">${ICON.list}</div>${ui.q ? 'No encontré movimientos con esa búsqueda.' : 'No hay movimientos aquí.'}<br><br><button class="btn btn-primary" data-action="nuevo-mov" data-tipo="gasto">+ Registrar gasto</button></div>`;
   const grupos = new Map();
-  movs.forEach((m) => { if (!grupos.has(m.fecha)) grupos.set(m.fecha, []); grupos.get(m.fecha).push(m); });
+  movs.forEach((it) => { if (!grupos.has(it.fecha)) grupos.set(it.fecha, []); grupos.get(it.fecha).push(it); });
   return [...grupos.entries()].map(([f, ms]) => {
-    const tot = ms.filter((m) => m.tipo === 'gasto').reduce((s, m) => s + (toPEN(m) || 0), 0);
+    const tot = ms.filter((it) => it.m.tipo === 'gasto').reduce((s, it) => s + (toPEN({ monto: it.monto, moneda: it.m.moneda }) || 0), 0);
     return `<div class="day-head"><span>${cap(fLarga(f))}${f.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${f.slice(0, 4)}` : ''}</span>${tot ? `<b>${money(tot)}</b>` : ''}</div><div class="day-group">${ms.map(movItemHTML).join('')}</div>`;
   }).join('');
 }
 function vMovimientos() {
-  const enMes = S.movimientos.filter((m) => mesKey(m.fecha) === ui.mesMov);
+  const enMes = partesMes(ui.mesMov).map((pt) => pt.m);
   const cnt = {
     todos: enMes.filter((m) => !m.empresa).length,
     gasto: enMes.filter((m) => !m.empresa && m.tipo === 'gasto').length,
@@ -1397,9 +1480,14 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
       <input name="monto" class="monto-input" inputmode="decimal" placeholder="0.00" value="${m.monto ?? ''}" aria-label="Monto">
       <div class="seg seg-mini">${['PEN', 'USD'].map((c) => `<button type="button" data-action="mov-moneda" data-v="${c}" class="${m.moneda === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
     <label class="switch" data-show="cuotas"><input type="checkbox" name="enCuotas" ${m.cuotas > 1 ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compra en cuotas</b><small>Tu deuda sube por el total; cada mes se cobra una cuota.</small></span></label>
-    <div class="grid2" data-show="cuotas2">
-      <label class="field"><span>N.º de cuotas</span><input name="cuotas" inputmode="numeric" placeholder="Ej: 6" value="${m.cuotas > 1 ? m.cuotas : ''}"></label>
-      <label class="field"><span>Cuota al mes (opcional)</span><input name="cuotaMonto" inputmode="decimal" placeholder="Si tiene intereses" value="${m.cuotaMonto ?? ''}"></label>
+    <div class="form cuotas-box" data-show="cuotas2">
+      <div class="grid2">
+        <label class="field"><span>N.º de cuotas</span><input name="cuotas" inputmode="numeric" placeholder="Ej: 6" value="${m.cuotas > 1 ? m.cuotas : ''}"></label>
+        <label class="field"><span>¿Con intereses?</span><select name="cuotaModo">${[['tea', 'Sí, con la tasa'], ['cuota', 'Sí, sé la cuota'], ['sin', 'Sin intereses']].map(([k, l]) => `<option value="${k}" ${(m.cuotaModo || (m.cuotaMonto != null ? 'cuota' : 'tea')) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="field" data-cm="tea"><span>Tasa de interés anual (TEA %)</span><input name="tea" inputmode="decimal" placeholder="Ej: 59.9" value="${m.tea ?? ''}"><small>Sale en tu estado de cuenta o en la app del banco. Calculo la cuota igual que el banco.</small></label>
+      <label class="field" data-cm="cuota"><span>Cuota que te cobran al mes</span><input name="cuotaMonto" inputmode="decimal" placeholder="Ej: 224.50" value="${m.cuotaMonto ?? ''}"></label>
+      <div class="cuota-prev" id="cuota-prev"></div>
     </div>
     <label class="field" data-show="cargo"><span>Monto cargado en dólares (opcional)</span><input name="montoCargo" inputmode="decimal" placeholder="US$ 0.00" value="${m.montoCargo ?? ''}">
       <small>Compras en soles pero la tarjeta te cobra en dólares: anota aquí lo que te cargan en US$. Se guardan los dos montos.</small></label>
@@ -1452,6 +1540,20 @@ function syncMovForm(f) {
   const esCredito = tipo === 'gasto' && resolveCuenta(selCu)?.tipo === 'credito';
   const show = { cargo, destino: tipo === 'pago', categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
   $$('[data-show]', f).forEach((el) => { el.hidden = !show[el.dataset.show]; });
+  if (show.cuotas2) {
+    const modo = f.elements.cuotaModo.value;
+    $$('[data-cm]', f).forEach((el) => { el.hidden = el.dataset.cm !== modo; });
+    const P = num(f.elements.monto.value), n = parseInt(f.elements.cuotas.value, 10);
+    let cuota = null;
+    if (P > 0 && n >= 2) {
+      if (modo === 'sin') cuota = P / n;
+      else if (modo === 'tea') { const tea = num(f.elements.tea.value); if (tea > 0) cuota = calcCuota(P, n, tea); }
+      else { const cm = num(f.elements.cuotaMonto.value); if (cm > 0) cuota = cm; }
+    }
+    $('#cuota-prev', f).innerHTML = cuota
+      ? `<div><span>Cuota al mes</span><b>${money(cuota, moneda)}</b></div><div><span>Total a pagar</span><b>${money(cuota * n, moneda)}</b></div><div><span>Intereses</span><b class="${cuota * n - P > 0.5 ? 'txt-bad' : ''}">${money(Math.max(0, cuota * n - P), moneda)}</b></div>`
+      : '<small class="muted">Completa el monto, el número de cuotas y la tasa o la cuota.</small>';
+  }
   $('#lbl-cuenta', f).textContent = tipo === 'gasto' ? 'Pagado con' : tipo === 'ingreso' ? 'Entra a' : 'Pagas desde';
   const cu = getCuenta(selCu);
   $('#hint-cuenta', f).textContent = cu && cu.tipo === 'billetera' && !cu.asociadaA ? `${cu.nombre} aún no está vinculada a una cuenta: el gasto se registra, pero no descuenta saldo. Vincúlala en Ajustes.` : '';
@@ -1499,13 +1601,21 @@ function guardarMov(f) {
   const mc = num(E.montoCargo.value);
   if (mc && !E.montoCargo.closest('[data-show]').hidden) m.montoCargo = round2(mc);
   m.yaEnSaldo = !E.yaEnSaldo.closest('[data-show]').hidden && E.yaEnSaldo.checked;
-  m.cuotas = null; m.cuotaMonto = null;
+  m.cuotas = null; m.cuotaMonto = null; m.tea = null; m.cuotaModo = null;
   if (!E.cuotas.closest('[data-show]').hidden) {
     const nc = parseInt(E.cuotas.value, 10);
     if (!(nc >= 2 && nc <= 60)) { toast('Escribe el número de cuotas (2 a 60)'); E.cuotas.focus(); return; }
     m.cuotas = nc;
-    const cm = num(E.cuotaMonto.value);
-    if (cm != null && cm > 0) m.cuotaMonto = round2(cm);
+    m.cuotaModo = E.cuotaModo.value;
+    if (m.cuotaModo === 'tea') {
+      const tea = num(E.tea.value);
+      if (!(tea > 0 && tea < 500)) { toast('Escribe la tasa anual (TEA %)'); E.tea.focus(); return; }
+      m.tea = tea; m.cuotaMonto = round2(calcCuota(m.monto, nc, tea));
+    } else if (m.cuotaModo === 'cuota') {
+      const cm = num(E.cuotaMonto.value);
+      if (!(cm > 0)) { toast('Escribe la cuota que te cobran al mes'); E.cuotaMonto.focus(); return; }
+      m.cuotaMonto = round2(cm);
+    }
   }
   m.fijoId = E.fijoId.value || null;
   if (tipo === 'gasto' && E.repetir && E.repetir.checked) {
@@ -1936,7 +2046,7 @@ async function cargarEjemplo() {
     S.movimientos.push({
       id: uid(), tipo: x.tipo || 'gasto', monto: x.monto, moneda: x.moneda || 'PEN', montoCargo: x.montoCargo ?? null,
       descripcion: x.descripcion || '', cuentaId: x.cuenta || null, destinoId: x.destino || null, categoriaId: x.categoria || null,
-      fecha: iso(addDays(t, x.dias || 0)), empresa: !!x.empresa, nota: '', creado: ts - 1000, demo: true, cuotas: x.cuotas || null, cuotaMonto: x.cuotaMonto ?? null,
+      fecha: iso(addDays(t, x.dias || 0)), empresa: !!x.empresa, nota: '', creado: ts - 1000, demo: true, cuotas: x.cuotas || null, cuotaMonto: x.cuotaMonto ?? (x.tea && x.cuotas ? round2(calcCuota(x.monto, x.cuotas, x.tea)) : null), tea: x.tea || null, cuotaModo: x.cuotaModo || null,
     });
   }
   for (const [id, monto] of Object.entries(ej.presupuestos || {})) { const c = getCat(id); if (c) c.presupuesto = monto; }
@@ -2279,19 +2389,19 @@ function datosSemana(ini, fin) {
   const pa = iso(addDays(ini, -7)), pb = iso(addDays(fin, -7));
   let total = 0, previa = 0, n = 0, hormiga = 0, nh = 0;
   const cats = new Map(), dias = new Map();
-  for (const m of S.movimientos) {
-    if (m.tipo !== 'gasto' || m.empresa || !cuentaDemo(m)) continue;
-    const v = toPEN(m);
+  for (const pt of partes(pa, b, (m) => m.tipo === 'gasto' && !m.empresa && cuentaDemo(m))) {
+    const m = pt.m;
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda });
     if (v == null) continue;
-    if (m.fecha >= pa && m.fecha <= pb) previa += v;
-    if (m.fecha < a || m.fecha > b) continue;
+    if (pt.fecha >= pa && pt.fecha <= pb) previa += v;
+    if (pt.fecha < a || pt.fecha > b) continue;
     total += v; n++;
-    dias.set(m.fecha, (dias.get(m.fecha) || 0) + v);
+    dias.set(pt.fecha, (dias.get(pt.fecha) || 0) + v);
     const cat = getCat(m.categoriaId);
     const k = cat ? cat.id : '_pc';
     const c = cats.get(k) || { nombre: cat ? cat.nombre : 'Por confirmar', nivel: cat ? cat.nivel : 'sin', total: 0 };
     c.total += v; cats.set(k, c);
-    if (v <= umbralHormiga()) { hormiga += v; nh++; }
+    if (!pt.k && v <= umbralHormiga()) { hormiga += v; nh++; }
   }
   const act = diasActivos();
   let activos = 0;

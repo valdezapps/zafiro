@@ -565,10 +565,10 @@ svg { display: block; flex: none; }
 .tcard.wallet .tcard-foot { border-top-color: rgba(255,255,255,0.14); }
 .tcard.wallet .usage { background: rgba(0,0,0,0.3); }
 .tcard.wallet .badge-gray { background: rgba(0,0,0,0.25); color: #fff; border-color: rgba(255,255,255,0.2); }
-.chip { width: 34px; height: 25px; border-radius: 6px; flex: none; margin-right: 10px;
+.chip-oro { width: 34px; height: 25px; border-radius: 6px; flex: none; margin-right: 10px;
   background: linear-gradient(135deg, #f5e3a3, #c9a646 45%, #8a6d1f 55%, #e8d08a);
   box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25); position: relative; }
-.chip::after { content: ""; position: absolute; inset: 6px 5px; border: 1px solid rgba(80,60,10,0.45); border-radius: 3px; }
+.chip-oro::after { content: ""; position: absolute; inset: 6px 5px; border: 1px solid rgba(80,60,10,0.45); border-radius: 3px; }
 .tcard-id { display: flex; align-items: center; min-width: 0; }
 .wallet-num { font-family: ui-monospace, Menlo, monospace; letter-spacing: 0.14em; font-size: 13px; color: rgba(255,255,255,0.85); margin-top: 8px; }
 .linea-item { border-left: 4px solid var(--card-a, rgb(var(--acc-rgb))); }
@@ -671,3 +671,11 @@ svg { display: block; flex: none; }
 .presu-sub { margin: 5px 0 0 19px; font-size: 12.5px; color: var(--text-2); }
 .txt-bad { color: var(--bad-ink); font-weight: 650; }
 .cat-top .val small { font-weight: 500; }
+
+/* ---------- Cuotas: vista previa ---------- */
+.cuotas-box { padding: 14px; border-radius: 16px; background: rgba(var(--acc-rgb), 0.06); border: 1px solid rgba(var(--acc2-rgb), 0.2); gap: 12px; }
+.cuota-prev { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cuota-prev > div { background: #070c18; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px; min-width: 0; }
+.cuota-prev span { display: block; font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.05em; }
+.cuota-prev b { font-family: var(--serif); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cuota-prev small { grid-column: 1 / -1; }
