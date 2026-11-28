@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.5.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -171,7 +171,7 @@ function estadoInicial() {
     movimientos: [],
     planes: [planDepto()],
     fijos: [],
-    ajustes: { tc: null, ahorroMensual: null, umbralHormiga: 20, presupuesto: null, ultimaExportacion: null, proyFecha: null, abrirEnGasto: false },
+    ajustes: { tc: null, ahorroMensual: null, umbralHormiga: 20, presupuesto: null, ultimaExportacion: null, proyFecha: null, abrirEnGasto: false, tema: 'zafiro' },
     ejemplo: null,
   };
 }
@@ -210,7 +210,7 @@ function normalizar(raw) {
 /* ---------------- Estado ---------------- */
 let S = cargar();
 const hoyMk = () => mesKey(new Date());
-const ui = { tab: 'inicio', filtro: 'todos', mesMov: hoyMk(), q: '', mesAn: hoyMk(), trendSel: null };
+const ui = { tab: 'inicio', filtro: 'todos', mesMov: hoyMk(), q: '', mesAn: hoyMk(), trendSel: null, animar: true };
 
 function cargar() {
   try { const raw = localStorage.getItem(KEY); return raw ? normalizar(JSON.parse(raw)) : estadoInicial(); } catch { return estadoInicial(); }
@@ -705,9 +705,32 @@ function parseDictado(texto) {
 }
 
 /* ---------------- Render general ---------------- */
+const TEMAS = [['zafiro', 'Zafiro'], ['esmeralda', 'Esmeralda'], ['rubi', 'Rubí'], ['amatista', 'Amatista'], ['diamante', 'Diamante']];
+function aplicarTema() {
+  const t = TEMAS.some(([k]) => k === S.ajustes.tema) ? S.ajustes.tema : 'zafiro';
+  if (t === 'zafiro') delete document.documentElement.dataset.tema; else document.documentElement.dataset.tema = t;
+}
+// Números que "cuentan" de 0 a su valor (al abrir la app o volver a Inicio)
+function animarNumeros() {
+  const els = $$('[data-num]');
+  if (!els.length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const espera = $('#splash') ? 1500 : 0;
+  els.forEach((el) => { el.textContent = money(0, el.dataset.cur || 'PEN'); });
+  setTimeout(() => {
+    const t0 = performance.now(), dur = 750;
+    const paso = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      els.forEach((el) => { if (el.isConnected) el.textContent = money(Number(el.dataset.num) * e, el.dataset.cur || 'PEN'); });
+      if (k < 1) requestAnimationFrame(paso);
+    };
+    requestAnimationFrame(paso);
+  }, espera);
+}
 function render() {
+  aplicarTema();
   const v = $('#view');
   v.innerHTML = (VIEWS[ui.tab] || vInicio)();
+  if (ui.animar) { ui.animar = false; animarNumeros(); }
   $$('.tabbar .tab[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
   $('#fecha-hoy').textContent = cap(fLarga(new Date()));
 }
@@ -787,11 +810,11 @@ function heroHTML(p) {
   if (ok && p.sinSaldo) notas += `<div class="hero-note">${plural(p.sinSaldo, 'cuenta sin saldo cargado no se cuenta', 'cuentas sin saldo cargado no se cuentan')}.</div>`;
   return `<section class="hero">
     <div class="hero-top"><span class="eyebrow">Saldo de ahorro</span><button class="link-btn" data-action="tab" data-tab="ajustes" data-scroll="sec-cuentas">Mis saldos</button></div>
-    <div class="hero-amount ${ok && p.neto < 0 ? 'neg' : ''}">${ok ? money(p.neto) : 'S/ —'}</div>
+    <div class="hero-amount ${ok && p.neto < 0 ? 'neg' : ''}">${ok ? `<span data-num="${p.neto}">${money(p.neto)}</span>` : 'S/ —'}</div>
     <div class="hero-sub">${ok ? 'Cuentas líquidas menos deudas de tarjetas' : 'Carga tus saldos para calcularlo'}</div>
     <div class="hero-split">
-      <div><span>Líquido</span><strong>${money(p.liqPEN)}</strong>${p.liqUSD ? `<em>+ ${money(p.liqUSD, 'USD')}</em>` : ''}</div>
-      <div><span>Deudas</span><strong>${money(p.debPEN)}</strong>${p.debUSD ? `<em>+ ${money(p.debUSD, 'USD')}</em>` : ''}</div>
+      <div><span>Líquido</span><strong data-num="${p.liqPEN}">${money(p.liqPEN)}</strong>${p.liqUSD ? `<em>+ ${money(p.liqUSD, 'USD')}</em>` : ''}</div>
+      <div><span>Deudas</span><strong data-num="${p.debPEN}">${money(p.debPEN)}</strong>${p.debUSD ? `<em>+ ${money(p.debUSD, 'USD')}</em>` : ''}</div>
     </div>${notas}
   </section>`;
 }
@@ -842,8 +865,9 @@ function tarjetaHTML(e) {
   else if (e.minimo) foot.push(`<span>Pago mínimo: <b>${money(e.minimo, c.moneda)}</b></span>`);
   if (e.cy && e.cicloActual && e.cicloActual.n) foot.push(`<span>Consumos desde el corte del ${fCorta(e.cy.corte)}: <b>${money(e.cicloActual.total, c.moneda)}</b></span>`);
   if (!e.cy) foot.push('<span class="muted">Agrega día de corte y de pago para ver tus fechas</span>');
-  return `<button class="tcard" data-action="edit-cuenta" data-id="${c.id}">
-    <div class="tcard-head"><span class="tcard-name">${esc(c.nombre)}${c.ultimos4 ? `<small>•••• ${esc(c.ultimos4)}</small>` : ''}</span><span class="badge badge-gray">${c.moneda}${c.compraPEN ? ' · compras en S/' : ''}</span></div>
+  return `<button class="tcard wallet" style="${estiloTarjeta(c)}" data-action="edit-cuenta" data-id="${c.id}">
+    <div class="tcard-head"><span class="tcard-id"><span class="chip"></span><span class="tcard-name">${esc(c.nombre)}</span></span><span class="badge badge-gray">${c.moneda}${c.compraPEN ? ' · compras en S/' : ''}</span></div>
+    ${c.ultimos4 ? `<div class="wallet-num">•••• •••• •••• ${esc(c.ultimos4)}</div>` : ''}
     ${e.compartida ? `<div class="usage-lbl">Comparte límite con ${e.miembros.filter((m) => m.id !== c.id).map((x) => esc(x.nombre)).join(', ')} · deuda propia</div>` : ''}
     <div class="tcard-grid">
       <div><span>Deuda total</span><strong>${money(e.deuda, c.moneda)}</strong></div>
@@ -866,11 +890,11 @@ function lineaHTML(p) {
     if (e.aPagar != null) det.push(`a pagar ${e.estimado ? 'aprox. ' : ''}<b>${money(e.aPagar, cur)}</b>`);
     if (e.minimo) det.push(`mín. ${money(e.minimo, cur)}`);
     if (!e.cy) det.push('falta día de corte y pago');
-    return `<button class="linea-item" data-action="edit-cuenta" data-id="${m.id}">
+    return `<button class="linea-item" style="${estiloTarjeta(m)}" data-action="edit-cuenta" data-id="${m.id}">
       <div class="li-top"><span class="li-name">${esc(m.nombre)}${m.ultimos4 ? ` <small>•••• ${esc(m.ultimos4)}</small>` : ''}</span><span class="li-deuda">${e.deuda == null ? '<span class="muted">sin deuda cargada</span>' : money(e.deuda, cur)}</span></div>
       <div class="li-sub">${det.join(' · ')}</div></button>`;
   }).join('');
-  return `<div class="tcard tcard-linea">
+  return `<div class="tcard tcard-linea wallet" style="${estiloTarjeta(p)}">
     <div class="tcard-head"><span class="eyebrow">Línea compartida</span><span class="badge badge-gray">${cur}${p.compraPEN ? ' · compras en S/' : ''}</span></div>
     <div class="tcard-name" style="margin-top:4px">${miembros.map((m) => esc(m.nombre)).join(' + ')}</div>
     <div class="tcard-grid">
@@ -881,6 +905,13 @@ function lineaHTML(p) {
     <div class="linea-list">${filas}</div>
   </div>`;
 }
+// Colores genéricos inspirados en cada tarjeta (sin logos: son marcas registradas)
+const COLORES_TARJETA = {
+  'bbva-platinum': ['#5b6f8f', '#1b2434'], cmr: ['#2f6b3f', '#0d2215'], ripley: ['#64307a', '#1f0d29'],
+  'diners-titanium': ['#70757f', '#1f2227'], 'diners-sphera': ['#24476f', '#0a1524'],
+  pichincha: ['#7a6620', '#2a220a'], pacificard: ['#22668f', '#0a2333'],
+};
+const estiloTarjeta = (c) => { const k = COLORES_TARJETA[c.id]; return k ? `--card-a:${k[0]};--card-b:${k[1]}` : ''; };
 function tarjetasHTML() {
   const all = tarjetas();
   const tieneDatos = (c) => miembrosLinea(c).some((m) => m.saldo != null || m.limite != null);
@@ -908,7 +939,7 @@ function categoriasMesHTML(r) {
   const mk = hoyMk();
   const titulo = `Gasto de ${MESES[Number(mk.slice(5, 7)) - 1]}`;
   if (!r.n && !r.usdSinConv) return sec(titulo, `<div class="empty"><div class="e-ico">${ICON.tag}</div>Aún no registras gastos este mes.</div>`);
-  return sec(titulo, `<div class="goal-nums" style="margin-bottom:6px"><span class="big">${money(r.total)}</span><span class="of">${plural(r.n, 'gasto', 'gastos')}${r.usdSinConv ? `<br>+ ${money(r.usdSinConv, 'USD')} sin convertir` : ''}</span></div>
+  return sec(titulo, `<div class="goal-nums" style="margin-bottom:6px"><span class="big" data-num="${r.total}">${money(r.total)}</span><span class="of">${plural(r.n, 'gasto', 'gastos')}${r.usdSinConv ? `<br>+ ${money(r.usdSinConv, 'USD')} sin convertir` : ''}</span></div>
     ${catRowsHTML(r, 6)}${leyendaNiveles()}
     <div class="card-note">${r.empresa.n ? `Pagado por la empresa (aparte, no cuenta): ${money(r.empresa.total)}. ` : ''}<button class="link-btn" data-action="tab" data-tab="analisis">Ver análisis completo</button></div>`);
 }
@@ -1181,6 +1212,8 @@ function vAjustes() {
       <div class="facts"><span>Total al mes: <b>${money(fijosMes().total)}</b></span></div>` : '<div class="card-note" style="margin-top:0">Lo que pagas todos los meses: alquiler, internet, celular, streaming, gimnasio…</div>'}
       <button class="btn btn-block" style="margin-top:10px" data-action="nuevo-fijo">+ Agregar gasto fijo</button>
       <div class="card-note">También puedes activar «Repetir cada mes» al registrar un gasto.</div>`, '', 'sec-fijos')}
+    ${sec('💎 Tema de gema', `<div class="temas">${TEMAS.map(([k, l]) => `<button class="tema-op ${(S.ajustes.tema || 'zafiro') === k ? 'on' : ''}" data-action="tema" data-v="${k}"><span class="gema-dot gema-${k}"></span>${l}</button>`).join('')}</div>
+      <div class="card-note">Cambia los colores de toda la app y de tu gema. En la versión de tiendas será parte de Premium.</div>`, '', 'sec-tema')}
     ${sec(`${ICON.mic} Registro rápido y Siri`, `<label class="switch"><input type="checkbox" data-bind-check="abrirEnGasto" ${S.ajustes.abrirEnGasto ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Al abrir, ir directo a «+ Gasto»</b><small>Tocas el ícono y ya puedes dictar.</small></span></label>
       <button class="btn btn-block" style="margin-top:10px" data-action="pasos-siri">Ver pasos para usar Siri</button>`, '', 'sec-siri')}
     ${sec('Parámetros', `<div class="facts" style="margin-top:0">
@@ -1373,7 +1406,8 @@ function guardarMov(f) {
   save();
   closeSheet(true);
   render();
-  toast(prev ? 'Cambios guardados' : m.empresa ? 'Guardado en la lista de empresa' : 'Guardado ✓');
+  if (prev) toast('Cambios guardados');
+  else celebrar(`${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}`, m.empresa ? 'Guardado en la lista de empresa' : { gasto: 'Gasto guardado', ingreso: 'Ingreso guardado', pago: 'Pago registrado' }[m.tipo]);
 }
 
 /* ----- Cuenta / tarjeta ----- */
@@ -1547,8 +1581,11 @@ function guardarPlan(f) {
   if (!meta || meta <= 0) { toast('Escribe la meta'); return; }
   const datos = { nombre, motivo: E.motivo.value.trim(), icono: E.icono.value, meta: round2(meta), modo: E.modo.value, ahorrado: round2(num(E.ahorrado.value) || 0), fechaObjetivo: E.fechaObjetivo.value || null };
   const p = getPlan(E.id.value);
+  const antes = p ? metaCumplida(p) : false;
   if (p) Object.assign(p, datos); else S.planes.push(planBase(datos));
-  save(); closeSheet(true); render(); toast('Plan guardado');
+  save(); closeSheet(true); render();
+  const ahora = metaCumplida(p || S.planes[S.planes.length - 1]);
+  if (ahora && !antes) { lluviaGemas(); celebrar('¡Meta cumplida!', datos.nombre); } else toast('Plan guardado');
 }
 function sheetAporte(p, signo) {
   openSheet(`<form data-form="aporte" class="form" novalidate><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="signo" value="${signo}">
@@ -1560,8 +1597,11 @@ function guardarAporte(f) {
   const p = getPlan(f.elements.id.value);
   const v = num(f.elements.monto.value);
   if (!p || !v || v <= 0) { toast('Escribe un monto'); return; }
+  const antes = metaCumplida(p);
   p.ahorrado = Math.max(0, round2((Number(p.ahorrado) || 0) + v * Number(f.elements.signo.value)));
-  save(); closeSheet(true); render(); toast('Plan actualizado');
+  save(); closeSheet(true); render();
+  if (metaCumplida(p) && !antes) { lluviaGemas(); celebrar('¡Meta cumplida!', p.nombre); }
+  else celebrar(`${Number(f.elements.signo.value) > 0 ? '+' : '−'}${money(v)}`, `${p.nombre}: ${pct(infoPlan(p).prog)} de la meta`);
 }
 
 /* ----- Gasto fijo ----- */
@@ -1808,6 +1848,7 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400);
 }
 function irTab(tab, scrollId) {
+  if (tab === 'inicio' && ui.tab !== 'inicio') ui.animar = true;
   ui.tab = tab;
   render();
   if (scrollId) requestAnimationFrame(() => { const el = document.getElementById(scrollId); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
@@ -1868,6 +1909,7 @@ document.addEventListener('click', (e) => {
     }
     case 'pasos-siri': sheetSiri(); break;
     case 'actualizar': actualizarApp(el); break;
+    case 'tema': S.ajustes.tema = el.dataset.v; save(); render(); toast(`Tema ${TEMAS.find(([k]) => k === el.dataset.v)[1]} 💎`); break;
     case 'copiar-texto': navigator.clipboard?.writeText(el.dataset.texto || '').then(() => toast('Copiado ✓')).catch(() => toast('No se pudo copiar')); break;
     case 'pegar-dictado': {
       const f = el.closest('form');
@@ -1923,6 +1965,32 @@ document.addEventListener('change', (e) => {
 document.addEventListener('input', (e) => {
   if (e.target.id === 'buscar') { ui.q = e.target.value; $('#mov-lista').innerHTML = listaMovsHTML(); }
 });
+
+/* ---------------- Celebraciones ---------------- */
+function celebrar(texto, sub = '') {
+  const o = document.createElement('div');
+  o.className = 'ok-overlay';
+  o.innerHTML = `<div class="ok-card"><div class="ok-check"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><div class="ok-txt">${esc(texto)}</div>${sub ? `<div class="ok-sub">${esc(sub)}</div>` : ''}</div>`;
+  document.body.appendChild(o);
+  if (navigator.vibrate) navigator.vibrate(12);
+  setTimeout(() => { o.firstChild.classList.add('fuera'); setTimeout(() => o.remove(), 320); }, 1050);
+}
+function lluviaGemas(n = 34) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < n; i++) {
+    const g = document.createElement('i');
+    g.className = 'gemita';
+    g.style.left = `${Math.random() * 100}vw`;
+    g.style.setProperty('--dx', `${(Math.random() - 0.5) * 160}px`);
+    g.style.setProperty('--rot', `${360 + Math.random() * 540}deg`);
+    g.style.setProperty('--dur', `${1.4 + Math.random() * 1.2}s`);
+    g.style.animationDelay = `${Math.random() * 0.5}s`;
+    const t = 8 + Math.random() * 8; g.style.width = g.style.height = `${t}px`;
+    document.body.appendChild(g);
+    setTimeout(() => g.remove(), 3400);
+  }
+}
+const metaCumplida = (p) => { const ip = infoPlan(p); return ip.meta > 0 && ip.prog >= 1; };
 
 /* ---------------- Actualizar a mano ---------------- */
 async function actualizarApp(btn) {
