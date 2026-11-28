@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.8.3';
+const APP_VERSION = '1.8.4';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1155,7 +1155,14 @@ function proyeccionHTML(p) {
     const total = b.monto + am * aportes.length;
     const depto = getPlan('departamento');
     let extra = '';
-    if (depto) { const ip = infoPlan(depto); if (ip.llegada) extra = `<p>A este ritmo llegarías a la cuota inicial del depa el ${ip.llegada.getDate()} de ${MESES[ip.llegada.getMonth()]} de ${ip.llegada.getFullYear()}.</p>`; }
+    if (depto) {
+      // Se muestra la cuenta completa del depa, para que se vea de dónde sale la fecha
+      const ip = infoPlan(depto);
+      const base = depto.modo === 'cuenta' ? `el saldo de ${esc(nombreCuenta(depto.cuentaId) || 'tu cuenta')}` : depto.modo === 'neto' ? 'tu saldo neto' : 'tus aportes registrados';
+      const fl = (d) => `${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
+      if (ip.meta && ip.falta <= 0) extra = `<p><b>Depa:</b> ya tienes ${money(ip.ah)} (${base}) y tu meta es ${money(ip.meta)}. ¡Meta alcanzada! 🎉</p>`;
+      else if (ip.llegada) extra = `<p><b>Depa:</b> llevas ${money(ip.ah)} (${base}) de tu meta de ${money(ip.meta)}. Te faltan ${money(ip.falta)}: con ${plural(ip.nAportes, 'aporte', 'aportes')} de ${money(am)} llegas el <b>${fl(ip.llegada)}</b>.</p>`;
+    }
     const rango = aportes.length ? ` (del ${fCorta(aportes[0])} al ${fCorta(aportes[aportes.length - 1])})` : '';
     res = `<div class="proy-result"><span class="eyebrow">Al ${fMedia(fecha)} tendrías aprox.</span><div class="big">${money(total)}</div>
       <p>${b.txt} ${money(b.monto)} + ${money(am)} × ${plural(aportes.length, 'aporte', 'aportes')}${rango}.</p>${extra}
