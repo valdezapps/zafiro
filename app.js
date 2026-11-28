@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2007,28 +2007,37 @@ function leerCuentasArchivo(data) {
     if (x.diaCorte) det.push(`corta el ${x.diaCorte}`);
     if (x.diaPago) det.push(`pagas el ${x.diaPago}`);
     if (x.ec) det.push(`${x.ec.monto != null ? `a pagar ${money(x.ec.monto, cur)} · ` : ''}${x.ec.minimo != null ? `mínimo ${money(x.ec.minimo, cur)} · ` : ''}hasta el ${fCorta(x.ec.pagoFecha)}`);
-    out.push({ id, nueva: !c, base, vals: x, det: det.join(' · ') });
+    out.push({ id, nueva: !c, base, vals: x, det: det.join(' · ') || `${TIPOS_CUENTA[base.tipo] || 'Cuenta'} en ${base.moneda === 'USD' ? 'dólares' : 'soles'} · sin saldo (lo pones después)` });
   }
   return out;
 }
 function sheetAgregar(data) {
   const cats = (desc) => { const dn = norm(desc); if (!dn) return null; const prev = [...S.movimientos].reverse().find((m) => m.categoriaId && norm(m.descripcion) === dn && getCat(m.categoriaId)); return prev ? prev.categoriaId : null; };
-  porAgregar = data.movimientos.map((x) => {
+  cuentasPorAgregar = leerCuentasArchivo(data);
+  // Un movimiento puede usar una cuenta nueva que viene en el mismo archivo
+  const nuevas = new Map(cuentasPorAgregar.filter((k) => k.nueva).map((k) => [k.id, k.base.nombre]));
+  const idOk = (id) => (getCuenta(id) || nuevas.has(id) ? id : null);
+  const nombreDe = (id) => nombreCuenta(id) || nuevas.get(id) || null;
+  porAgregar = (data.movimientos || []).map((x) => {
     const m = {
       tipo: ['gasto', 'ingreso', 'pago'].includes(x.tipo) ? x.tipo : 'gasto',
       monto: round2(num(x.monto) || 0), moneda: x.moneda === 'USD' ? 'USD' : 'PEN',
       montoCargo: num(x.montoCargo) != null ? round2(num(x.montoCargo)) : null,
       descripcion: String(x.descripcion || '').trim().slice(0, 120),
-      cuentaId: getCuenta(x.cuenta) ? x.cuenta : null, destinoId: getCuenta(x.destino) ? x.destino : null,
+      cuentaId: idOk(x.cuenta), destinoId: idOk(x.destino),
       categoriaId: getCat(x.categoria) ? x.categoria : null,
       fecha: /^\d{4}-\d{2}-\d{2}$/.test(String(x.fecha)) ? String(x.fecha) : null,
       empresa: !!x.empresa, nota: String(x.nota || '').slice(0, 200),
     };
     if (!m.categoriaId && m.tipo === 'gasto') m.categoriaId = cats(m.descripcion);
-    m.dup = S.movimientos.some((o) => o.fecha === m.fecha && o.monto === m.monto && o.cuentaId === m.cuentaId && norm(o.descripcion) === norm(m.descripcion));
+    // Ya registrado: mismo día, monto y descripción (si antes faltaba la cuenta, se completa en vez de duplicar)
+    const prev = S.movimientos.find((o) => o.fecha === m.fecha && o.monto === m.monto && o.tipo === m.tipo && norm(o.descripcion) === norm(m.descripcion)
+      && (o.cuentaId === m.cuentaId || !o.cuentaId) && (o.destinoId || null) === (m.destinoId || null));
+    m.dup = !!prev;
+    m.dupDe = prev ? prev.id : null;
+    m.completa = !!(prev && ((!prev.cuentaId && m.cuentaId) || (!prev.categoriaId && m.categoriaId)));
     return m;
   }).filter((m) => m.monto > 0 && m.fecha).sort((a, b) => (a.fecha < b.fecha ? -1 : 1));
-  cuentasPorAgregar = leerCuentasArchivo(data);
   if (!porAgregar.length && !cuentasPorAgregar.length) { toast('El archivo no tiene movimientos válidos'); return; }
   const filasC = cuentasPorAgregar.map((k, i) => `<label class="row">
       <input type="checkbox" name="selc" value="${i}" checked style="width:22px;height:22px;accent-color:#2f6bff;flex:none">
@@ -2038,8 +2047,8 @@ function sheetAgregar(data) {
   const filas = porAgregar.map((m, i) => `<label class="row">
       <input type="checkbox" name="sel" value="${i}" ${m.dup ? '' : 'checked'} style="width:22px;height:22px;accent-color:#2f6bff;flex:none">
       <div class="row-main"><div class="row-title">${esc(m.descripcion || '(sin descripción)')}</div>
-        <div class="row-sub">${fCorta(m.fecha)} · ${esc(nombreCuenta(m.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(m.categoriaId)?.nombre || 'Por confirmar')}</div>
-        ${m.dup ? '<div class="tags"><span class="badge badge-warn">Ya lo tienes registrado</span></div>' : ''}</div>
+        <div class="row-sub">${fCorta(m.fecha)} · ${m.tipo === 'pago' ? `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} → ${esc(nombreDe(m.destinoId) || 'tarjeta por confirmar')}` : `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(m.categoriaId)?.nombre || 'Por confirmar')}`}</div>
+        ${m.dup ? `<div class="tags"><span class="badge badge-warn">Ya lo tienes registrado</span>${m.completa ? '<span class="badge badge-blue">Se completa la cuenta o categoría</span>' : ''}</div>` : ''}</div>
       <div class="row-end">${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}${m.montoCargo != null ? `<small>cargo ${money(m.montoCargo, 'USD')}</small>` : ''}</div></label>`).join('');
   openSheet(`<form data-form="agregar" class="form" novalidate>${head(cuentasPorAgregar.length ? 'Agregar a tu app' : 'Agregar movimientos')}
     <div class="banner"><div class="b-ico">${ICON.list}</div><div><b>${[cuentasPorAgregar.length ? plural(cuentasPorAgregar.length, 'tarjeta o cuenta', 'tarjetas o cuentas') : '', porAgregar.length ? plural(porAgregar.length, 'movimiento', 'movimientos') : ''].filter(Boolean).join(' y ')} en el archivo</b>${data.nota ? esc(data.nota) : 'Revisa la lista. Desmarca lo que no quieras agregar.'}</div></div>
@@ -2053,10 +2062,9 @@ function sheetAgregar(data) {
 function guardarAgregar(f) {
   const sel = $$('input[name=sel]:checked', f).map((el) => porAgregar[Number(el.value)]).filter(Boolean);
   const selC = $$('input[name=selc]:checked', f).map((el) => cuentasPorAgregar[Number(el.value)]).filter(Boolean);
-  if (!sel.length && !selC.length) { toast('No marcaste nada'); return; }
+  if (!sel.length && !selC.length && !porAgregar.some((m) => m.completa)) { toast('No marcaste nada'); return; }
   const ya = f.elements.yaEnSaldo ? f.elements.yaEnSaldo.checked : true;
   const ts = Date.now();
-  sel.forEach((m, i) => { const { dup, ...x } = m; S.movimientos.push({ ...x, id: uid(), creado: ts + i, demo: false, yaEnSaldo: ya }); });
   // El saldo de hoy ya incluye estos movimientos: su fecha de carga queda después de ellos
   const tsSaldo = ts + sel.length + 1;
   for (const k of selC) {
@@ -2065,9 +2073,21 @@ function guardarAgregar(f) {
     Object.assign(c, k.vals);
     if ('saldo' in k.vals) c.saldoTs = tsSaldo;
   }
+  const okId = (id) => (getCuenta(id) ? id : null); // si desmarcaste una cuenta nueva, queda por confirmar
+  sel.forEach((m, i) => { const { dup, dupDe, completa, ...x } = m; S.movimientos.push({ ...x, cuentaId: okId(x.cuentaId), destinoId: okId(x.destinoId), id: uid(), creado: ts + i, demo: false, yaEnSaldo: ya }); });
+  let completados = 0;
+  for (const m of porAgregar) {
+    if (!m.completa || sel.includes(m)) continue;
+    const o = S.movimientos.find((z) => z.id === m.dupDe);
+    if (!o) continue;
+    let cambio = false;
+    if (!o.cuentaId && okId(m.cuentaId)) { o.cuentaId = m.cuentaId; cambio = true; }
+    if (!o.categoriaId && m.categoriaId) { o.categoriaId = m.categoriaId; cambio = true; }
+    if (cambio) completados++;
+  }
   porAgregar = []; cuentasPorAgregar = [];
   save(); closeSheet(true); ui.tab = sel.length ? 'movimientos' : 'inicio'; render(); window.scrollTo(0, 0);
-  toast([selC.length ? plural(selC.length, 'tarjeta o cuenta actualizada', 'tarjetas o cuentas actualizadas') : '', sel.length ? plural(sel.length, 'movimiento agregado', 'movimientos agregados') : ''].filter(Boolean).join(' · ') + ' ✓');
+  toast([selC.length ? plural(selC.length, 'tarjeta o cuenta actualizada', 'tarjetas o cuentas actualizadas') : '', sel.length ? plural(sel.length, 'movimiento agregado', 'movimientos agregados') : '', completados ? plural(completados, 'movimiento completado', 'movimientos completados') : ''].filter(Boolean).join(' · ') + ' ✓');
 }
 
 /* ---------------- Datos de ejemplo ---------------- */
