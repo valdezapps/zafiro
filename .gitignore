@@ -4,3 +4,6 @@ zafiro-respaldo-*.json
 zafiro-movimientos-*.csv
 *.respaldo.json
 qr-abrir-zafiro.png
+
+# Plan de negocio privado: nunca publicar
+escalar/
