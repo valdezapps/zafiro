@@ -767,7 +767,7 @@ form[data-form="agregar"] .row-sub { white-space: normal; }
 .grupo h4, .grupo b { white-space: nowrap; }
 .grupo b { font-weight: 500; }
 .mini { width: 50px; flex: none; display: grid; place-items: center; }
-.mini i { position: relative; display: block; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
+.mini i { background: var(--tono); position: relative; display: block; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
 .mini b { position: absolute; right: 5px; bottom: 3px; font: 700 11px/1.2 var(--font); font-variant-numeric: tabular-nums; color: #18203a; }
 .mini-tarjeta { width: 50px; height: 33px; border-radius: 7px; }
 .mini-tarjeta::before { content: ''; position: absolute; left: 6px; top: 7px; width: 9px; height: 7px; border-radius: 2px; background: rgba(24, 32, 58, 0.42); }
@@ -786,3 +786,42 @@ form[data-form="agregar"] .row-sub { white-space: normal; }
 .fila-cuenta .row-sub { white-space: normal; margin-top: 2px; }
 .fila-cuenta:active { opacity: 0.6; }
 .de-otra { min-height: 52px; padding-top: 4px; }
+
+/* Inicio: colores mates, sin brillos ni degradados */
+.hero { background: var(--hero-2); background: color-mix(in srgb, var(--hero-1) 52%, #0a1020); border-color: rgba(255, 255, 255, 0.08); box-shadow: none; }
+.hero::after { display: none; }
+.hero .eyebrow { font-size: 14.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #dbe4fa; }
+.hero-split > div { border: 0; background: var(--tono); color: #18203a; padding: 12px 14px; }
+.hero-split .h-ahorro { --tono: #a7d3be; }
+.hero-split .h-deuda { --tono: #e9bbb0; }
+.hero-split span { font-size: 13px; letter-spacing: 0; text-transform: none; color: #35405e; font-weight: 550; }
+.hero-split em { color: #35405e; }
+.btn-primary { background: var(--btn-2); border-color: transparent; box-shadow: none; }
+.tab-add .add-circle { background: var(--btn-2); box-shadow: 0 0 0 4px var(--bg); }
+.fecha-pill, .fecha-pill.urgente { background: var(--tono, #c3c7d1); border: 0; color: #18203a; padding: 7px 0 6px; }
+.fecha-pill span { color: #35405e; letter-spacing: 0.02em; text-transform: none; font-weight: 600; }
+.pronto { color: #efd19a; }
+.con-mini { display: flex; align-items: center; gap: 14px; }
+.usage.partes { display: flex; gap: 2px; height: 10px; }
+.usage.partes i { background: var(--tono); border-radius: 2px; min-width: 3px; flex: none; }
+.progress i { background: var(--blue-3); box-shadow: none; }
+.habitos { background: var(--surface-2); }
+.habitos .btn-block { margin-top: 14px; }
+.hab-top .link-btn { flex: none; }
+
+/* Botones de pago: al elegir uno, se pinta entero con su tono */
+.rapida { position: relative; background: var(--surface-2); min-height: 78px; gap: 8px; padding: 10px; }
+.rapida .mini { width: auto; height: 28px; }
+.rapida .mini-tarjeta, .rapida .mini-cuenta { width: 43px; height: 28px; border-radius: 6px; }
+.rapida .mini-billete { width: 43px; height: 24px; }
+.rapida .mini-celular { width: 19px; height: 28px; border-radius: 5px; }
+.rapida .mini-celular::before { left: 6px; right: 6px; bottom: 3px; }
+.rapida .mini b { font-size: 10px; right: 4px; bottom: 2px; }
+.rapida .mini-tarjeta::before { left: 5px; top: 5px; width: 8px; height: 6px; }
+.rapida .mini-cuenta::before { top: 5px; height: 5px; }
+.rapida-otra { background: transparent; }
+.rapida-otra .r-ico { height: 28px; align-items: center; }
+.rapida.on { background: var(--tono, #c3c7d1); border-color: transparent; border-style: solid; color: #18203a; box-shadow: none; }
+.rapida.on .r-ico { color: #18203a; }
+.rapida.on .mini i { background: rgba(255, 255, 255, 0.6); }
+.rapida.on::after { content: ''; position: absolute; right: 13px; top: 12px; width: 6px; height: 12px; border: solid #18203a; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); pointer-events: none; }

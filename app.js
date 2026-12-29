@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -986,16 +986,16 @@ function pagosResumenHTML(p) {
   const c = calcPagos(p);
   const fm = fijosMes();
   const items = [
-    ...c.items.filter((e) => e.aPagar !== 0).map((e) => ({ fecha: e.proximoPago, nombre: e.c.nombre, sub: '', monto: e.aPagar == null ? '<span class="muted">Sin monto</span>' : money(e.aPagar, e.moneda), action: 'edit-cuenta', id: e.c.id })),
-    ...fm.lst.filter((x) => !x.pago).map((x) => ({ fecha: x.fecha, nombre: x.f.descripcion || 'Gasto fijo', sub: 'Gasto fijo · ', monto: money(x.f.monto, x.f.moneda), action: 'registrar-fijo', id: x.f.id })),
+    ...c.items.filter((e) => e.aPagar !== 0).map((e) => ({ fecha: e.proximoPago, nombre: e.c.nombre, sub: '', monto: e.aPagar == null ? '<span class="muted">Sin monto</span>' : money(e.aPagar, e.moneda), action: 'edit-cuenta', id: e.c.id, c: e.c })),
+    ...fm.lst.filter((x) => !x.pago).map((x) => ({ fecha: x.fecha, nombre: x.f.descripcion || 'Gasto fijo', sub: 'Gasto fijo · ', monto: money(x.f.monto, x.f.moneda), action: 'registrar-fijo', id: x.f.id, c: getCuenta(x.f.cuentaId) })),
   ].sort((a, b) => a.fecha - b.fecha);
   if (!items.length && !c.items.length && !fm.lst.length && !c.vencidos.length) return '';
   const t = hoyDate();
   const filas = items.slice(0, 3).map((x) => {
     const d = diasEntre(t, x.fecha);
     return `<button class="pago" data-action="${x.action}" data-id="${x.id}">
-      <div class="fecha-pill ${d <= 5 ? 'urgente' : ''}"><b>${x.fecha.getDate()}</b><span>${MESES_C[x.fecha.getMonth()]}</span></div>
-      <div class="row-main"><div class="row-title">${esc(x.nombre)}</div><div class="row-sub">${x.sub}${d < 0 ? `<span class="txt-bad">venció hace ${plural(-d, 'día', 'días')}</span>` : x.sub ? enDias(x.fecha) : cap(enDias(x.fecha))}</div></div>
+      <div class="fecha-pill"${x.c ? ` style="--tono:${pastel(x.c)}"` : ''}><b>${x.fecha.getDate()}</b><span>${MESES_C[x.fecha.getMonth()]}</span></div>
+      <div class="row-main"><div class="row-title">${esc(x.nombre)}</div><div class="row-sub">${x.sub}${d < 0 ? `<span class="txt-bad">venció hace ${plural(-d, 'día', 'días')}</span>` : `<span${d <= 5 ? ' class="pronto"' : ''}>${x.sub ? enDias(x.fecha) : cap(enDias(x.fecha))}</span>`}</div></div>
       <div class="row-end">${x.monto}</div></button>`;
   }).join('');
   const veredicto = !c.items.length && !c.vencidos.length || c.falta == null ? ''
@@ -1010,8 +1010,8 @@ function tarjetasResumenHTML() {
   const mejor = mejorTarjetaHoy();
   const linea = mejor.length > 1 ? `Hoy te conviene <b>${esc(nomCorto(mejor[0].c))}</b>: ${plural(mejor[0].dias, 'día', 'días')} para pagar` : 'Deudas, cupos y fechas de pago';
   return `<button class="card resumen" data-action="ver-tarjetas"><div class="card-head"><h3 class="card-title">Tus tarjetas</h3><span class="chev">${ICON.chevron}</span></div>
-    <div class="resumen-txt">${linea}</div>
-    ${uso == null ? '' : `<div class="usage"><i class="${uso >= 0.7 ? 'critico' : uso >= 0.3 ? 'alto' : ''}" style="width:${Math.min(100, uso * 100).toFixed(1)}%"></i></div><div class="usage-lbl">Usas ${pct(uso)} de tu límite total</div>`}</button>`;
+    <div class="resumen-txt${mejor.length > 1 ? ' con-mini' : ''}">${mejor.length > 1 ? mini(mejor[0].c) : ''}<span>${linea}</span></div>
+    ${uso == null ? '' : `<div class="usage partes">${usoTarjetas.partes.map((x) => `<i style="--tono:${pastel(x.c)};width:${(x.parte * 100).toFixed(1)}%"></i>`).join('')}</div><div class="usage-lbl${uso >= 0.7 ? ' txt-bad' : uso >= 0.3 ? ' pronto' : ''}">Usas ${pct(uso)} de tu límite total</div>`}</button>`;
 }
 function gastoMesHTML(r) {
   const titulo = `Gasto de ${MESES[Number(hoyMk().slice(5, 7)) - 1]}`;
@@ -1028,7 +1028,7 @@ function rachaHTML() {
   const r = q.r;
   return `<section class="card habitos"><div class="hab-top">
       <div class="hab-racha"><span class="fuego ${r.hoy ? 'on' : ''}">🔥</span><div><b>${plural(r.n, 'día', 'días')}</b><small>${r.hoy ? '¡Hoy ya registraste! 🙌' : 'Registra algo hoy'}</small></div></div>
-      ${r.hoy ? '' : '<button class="btn btn-mini" data-action="sin-gasto">Hoy no gasté</button>'}<button class="link-btn" data-action="resumen">Ver tu semana</button></div></section>`;
+      <button class="link-btn" data-action="resumen">Ver tu semana</button></div>${r.hoy ? '' : '<button class="btn btn-block" data-action="sin-gasto">Hoy no gasté</button>'}</section>`;
 }
 function sheetPagos() {
   openSheet(`<div class="form">${head('Tus pagos')}${vencidosHTML()}${pagosHTML(patrimonio())}${avisosHTML()}${fijosHTML() || fijosVacioHTML()}</div>`);
@@ -1237,8 +1237,8 @@ function heroHTML(p) {
     <div class="hero-amount ${ok && p.disponible < 0 ? 'neg' : ''}">${ok ? `<span data-num="${p.disponible}">${money(p.disponible)}</span>` : 'S/ —'}</div>
     <div class="hero-sub">${ok ? `En tus cuentas y efectivo${p.ahorro > 0 ? ', sin tocar tu ahorro' : ''}` : 'Carga tus saldos para calcularlo'}</div>
     <div class="hero-split">
-      <div><span>Ahorro aparte</span><strong data-num="${p.ahorro}">${money(p.ahorro)}</strong></div>
-      <div><span>Deudas</span><strong data-num="${p.debPEN}">${money(p.debPEN)}</strong>${p.debUSD ? `<em>+ ${money(p.debUSD, 'USD')}</em>` : ''}</div>
+      <div class="h-ahorro"><span>Ahorro aparte</span><strong data-num="${p.ahorro}">${money(p.ahorro)}</strong></div>
+      <div class="h-deuda"><span>Deudas</span><strong data-num="${p.debPEN}">${money(p.debPEN)}</strong>${p.debUSD ? `<em>+ ${money(p.debUSD, 'USD')}</em>` : ''}</div>
     </div>${ok ? `<div class="hero-neto"><span>Todo tu dinero menos deudas</span><b>${money(p.neto)}</b></div>` : ''}${notas}
   </section>`;
 }
@@ -1273,8 +1273,8 @@ function pagosHTML(p) {
     const d = diasEntre(hoyDate(), e.proximoPago);
     const monto = e.aPagar == null ? '<span class="muted">Sin monto</span>' : e.aPagar === 0 ? '<span class="badge badge-ok">Pagado</span>' : money(e.aPagar, e.moneda);
     return `<button class="pago" data-action="edit-cuenta" data-id="${e.c.id}">
-      <div class="fecha-pill ${d <= 5 ? 'urgente' : ''}"><b>${e.proximoPago.getDate()}</b><span>${MESES_C[e.proximoPago.getMonth()]}</span></div>
-      <div class="row-main"><div class="row-title">${esc(e.c.nombre)}</div><div class="row-sub">${cap(enDias(e.proximoPago))}${e.minimo ? ` · mínimo ${money(e.minimo, e.moneda)}` : ''}${e.estimado ? ' · estimado' : ''}</div></div>
+      <div class="fecha-pill" style="--tono:${pastel(e.c)}"><b>${e.proximoPago.getDate()}</b><span>${MESES_C[e.proximoPago.getMonth()]}</span></div>
+      <div class="row-main"><div class="row-title">${esc(e.c.nombre)}</div><div class="row-sub"><span${d <= 5 ? ' class="pronto"' : ''}>${cap(enDias(e.proximoPago))}</span>${e.minimo ? ` · mínimo ${money(e.minimo, e.moneda)}` : ''}${e.estimado ? ' · estimado' : ''}</div></div>
       <div class="row-end">${monto}</div></button>`;
   }).join('');
   const veredicto = falta == null ? '' : falta > 0
@@ -1368,7 +1368,7 @@ function pastel(c) {
 // Miniatura con forma de lo que es: tarjeta, celular, billete o libreta
 function mini(c) {
   const forma = c.tipo === 'credito' ? 'tarjeta' : c.tipo === 'billetera' ? 'celular' : c.tipo === 'efectivo' ? 'billete' : 'cuenta';
-  return `<div class="mini"><i class="mini-${forma}" style="background:${pastel(c)}">${(forma === 'tarjeta' || forma === 'cuenta') && c.ultimos4 ? `<b aria-label="termina en ${esc(c.ultimos4)}">${esc(c.ultimos4)}</b>` : ''}</i></div>`;
+  return `<div class="mini"><i class="mini-${forma}" style="--tono:${pastel(c)}">${(forma === 'tarjeta' || forma === 'cuenta') && c.ultimos4 ? `<b aria-label="termina en ${esc(c.ultimos4)}">${esc(c.ultimos4)}</b>` : ''}</i></div>`;
 }
 const estiloTarjeta = (c) => { const k = COLORES_TARJETA[c.id]; return k ? `--card-a:${k[0]};--card-b:${k[1]}` : ''; };
 function tarjetasHTML() {
@@ -1810,7 +1810,7 @@ function cuentasRapidas(tipo) {
   return orden.slice(0, MAX_RAPIDAS);
 }
 const nomCorto = (c) => c.nombre.replace(/^Tarjeta /, '');
-const rapidasHTML = (tipo) => cuentasRapidas(tipo).map((c) => `<button type="button" class="rapida" style="${estiloTarjeta(c)}" data-action="mov-cuenta" data-id="${c.id}" aria-pressed="false"><span class="r-ico">${c.tipo === 'credito' ? ICON.card : c.tipo === 'billetera' ? ICON.phone : c.tipo === 'efectivo' ? ICON.cash : ICON.bank}</span><span class="r-nom">${esc(nomCorto(c))}</span></button>`).join('');
+const rapidasHTML = (tipo) => cuentasRapidas(tipo).map((c) => `<button type="button" class="rapida" style="--tono:${pastel(c)}" data-action="mov-cuenta" data-id="${c.id}" aria-pressed="false">${mini(c)}<span class="r-nom">${esc(nomCorto(c))}</span></button>`).join('');
 function opcionesDestino(sel, tipo) {
   if (tipo === 'transferencia') return `<option value="">Elige la cuenta</option>` + S.cuentas.filter((c) => (c.tipo === 'debito' || c.tipo === 'efectivo') && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
   return `<option value="">Elige la tarjeta</option>` + S.cuentas.filter((c) => c.tipo === 'credito' && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
@@ -2958,16 +2958,20 @@ function presupuestosMes(mk = hoyMk()) {
 
 /* ---------------- Salud financiera (0–100) ---------------- */
 // Parte del límite de todas tus tarjetas que estás usando (null si falta cargar límites)
-function usoTarjetas() {
+function usoTarjetas() { // en .partes queda cuánto del límite ocupa cada tarjeta
   let deu = 0, lim = 0;
+  const partes = [];
   for (const c of tarjetas()) {
     if (lineaPrincipal(c)) continue;
     const e = estadoTarjeta(c);
     if (!e.limite) continue;
     const k = c.moneda === 'USD' ? (S.ajustes.tc || 0) : 1;
     if (!k) continue;
-    deu += Math.max(0, e.deudaLinea) * k; lim += e.limite * k;
+    const d = Math.max(0, e.deudaLinea) * k;
+    deu += d; lim += e.limite * k;
+    if (d) partes.push({ c, d });
   }
+  usoTarjetas.partes = partes.sort((a, b) => b.d - a.d).map((x) => ({ c: x.c, parte: x.d / Math.max(deu, lim) }));
   return lim > 0 ? deu / lim : null;
 }
 function saludFinanciera() {
