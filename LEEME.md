@@ -26,7 +26,7 @@ En **Ajustes** (botón de arriba a la derecha):
 
 1. **BCP y Efectivo:** cuánto tienes hoy.
 2. **Cada tarjeta:** deuda total actual, límite, día de corte y día de pago (y el pago mínimo si lo tienes).
-3. **Plin:** elige de qué cuenta sale el dinero (hoy BBVA; si pasa a Banbif, agrega esa cuenta y cámbiala).
+3. **Plin y Yape:** elige de qué cuenta sale el dinero. Si falta, Inicio te lo pregunta: con un toque queda listo.
 4. **Parámetros:** tipo de cambio (para sumar lo que está en dólares) y tu ahorro mensual.
 5. **Meta del departamento:** ya viene con S/ 15,500 de cuota inicial; puedes editarla en Planes.
 
@@ -38,6 +38,8 @@ En **Ajustes** (botón de arriba a la derecha):
 - Si falta la cuenta o la categoría, queda como **«Por confirmar»**.
 - Si fue **pagado por la empresa**, activa ese interruptor: va a una lista aparte y no cuenta en tu ahorro.
 - Diners: si compras en soles y te cargan en dólares, anota también el monto en US$.
+- **Pasar dinero entre tus cuentas** (por ejemplo, a tu ahorro de vivienda): toca **+ Gasto → Transferir**, o **Planes → Pasar dinero a esta cuenta**. No cuenta como gasto ni como ingreso.
+- **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
 
 ## 4. Respaldo (hazlo cada semana)
 

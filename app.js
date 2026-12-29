@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.8.4';
+const APP_VERSION = '1.9.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -104,8 +104,8 @@ const CUENTAS_BASE = [
   { id: 'efectivo', nombre: 'Efectivo', tipo: 'efectivo', moneda: 'PEN' },
 ];
 const ALIAS = {
-  yape: ['yape', 'llape'],
-  plin: ['plin', 'plim'],
+  yape: ['yape', 'llape', 'yapee', 'yapeo', 'llapee'],
+  plin: ['plin', 'plim', 'plinee', 'plineo'],
   bcp: ['bcp', 'b c p', 'be ce pe'],
   'bbva-platinum': ['bbva platinum', 'bbva', 'platinum', 'b b v a', 'continental'],
   cmr: ['cmr falabella', 'cmr', 'falabella', 'c m r'],
@@ -166,10 +166,11 @@ function cuentaBase(c) {
   return Object.assign({
     saldo: null, saldoTs: null, limite: null, diaCorte: null, diaPago: null, minimo: null, ec: null,
     ultimos4: '', asociadaA: null, asociadaTexto: '', nota: '', compraPEN: false, activa: true, custom: false, lineaDe: null,
+    ahorro: false, ecAnt: null, pagadoHasta: null,
   }, c);
 }
 function planBase(p) {
-  return Object.assign({ id: uid(), nombre: 'Mi plan', motivo: '', icono: '🎯', meta: null, modo: 'manual', ahorrado: 0, fechaObjetivo: null, demo: false }, p);
+  return Object.assign({ id: uid(), nombre: 'Mi plan', motivo: '', icono: '🎯', meta: null, modo: 'manual', ahorrado: 0, aporte: null, fechaObjetivo: null, demo: false }, p);
 }
 // Gasto fijo: algo que pagas cada mes (alquiler, internet, streaming…)
 function fijoBase(f) {
@@ -212,12 +213,13 @@ function normalizar(raw) {
   }
   if (Array.isArray(raw.movimientos)) {
     s.movimientos = raw.movimientos.filter((m) => m && typeof m.monto === 'number' && m.fecha).map((m) => ({
-      id: m.id || uid(), tipo: ['gasto', 'ingreso', 'pago'].includes(m.tipo) ? m.tipo : 'gasto', monto: m.monto,
+      id: m.id || uid(), tipo: ['gasto', 'ingreso', 'pago', 'transferencia'].includes(m.tipo) ? m.tipo : 'gasto', monto: m.monto,
       moneda: m.moneda === 'USD' ? 'USD' : 'PEN', montoCargo: typeof m.montoCargo === 'number' ? m.montoCargo : null,
       descripcion: String(m.descripcion || ''), cuentaId: m.cuentaId || null, destinoId: m.destinoId || null,
       categoriaId: m.categoriaId || null, fecha: String(m.fecha).slice(0, 10), empresa: !!m.empresa,
       nota: String(m.nota || ''), creado: Number(m.creado) || Date.now(), demo: !!m.demo, yaEnSaldo: !!m.yaEnSaldo, fijoId: m.fijoId || null,
       cuotas: parseInt(m.cuotas, 10) > 1 ? parseInt(m.cuotas, 10) : null, cuotaMonto: typeof m.cuotaMonto === 'number' ? m.cuotaMonto : null,
+      tc: typeof m.tc === 'number' ? m.tc : null, yaEnSaldoIds: Array.isArray(m.yaEnSaldoIds) ? m.yaEnSaldoIds : null,
       tea: typeof m.tea === 'number' ? m.tea : null, cuotaModo: ['tea', 'cuota', 'sin'].includes(m.cuotaModo) ? m.cuotaModo : null,
     }));
   }
@@ -260,16 +262,29 @@ const tarjetas = () => S.cuentas.filter((c) => c.activa && c.tipo === 'credito')
 const resolveCuenta = (id) => { const c = getCuenta(id); if (!c) return null; if (c.tipo === 'billetera') return c.asociadaA ? getCuenta(c.asociadaA) : null; return c; };
 const nombreCuenta = (id) => { const c = getCuenta(id); return c ? c.nombre : null; };
 
+// Pago de tarjeta o transferencia entre tus cuentas: el dinero cambia de lugar, no es gasto ni ingreso
+const esInterno = (tipo) => tipo === 'pago' || tipo === 'transferencia';
+// Cada movimiento conserva el tipo de cambio que tenía cuando lo cambiaste en Ajustes; si no, usa el actual
+const tcDe = (m) => m.tc || S.ajustes.tc;
+// Guarda el tipo de cambio anterior en lo ya registrado. Si lo corriges el mismo día, no toca nada.
+function cambiarTC(nuevo) {
+  const a = S.ajustes;
+  if (nuevo === a.tc) return;
+  if (a.tc && nuevo && a.tcFecha !== hoyISO()) for (const m of S.movimientos) if (!m.tc) m.tc = a.tc;
+  a.tc = nuevo;
+  a.tcFecha = hoyISO();
+}
 function montoEn(m, cuenta) {
   if (m.moneda === cuenta.moneda) return m.monto;
   if (cuenta.moneda === 'USD' && m.montoCargo != null) return m.montoCargo;
-  const tc = S.ajustes.tc;
+  const tc = tcDe(m);
   if (!tc) return null;
   return cuenta.moneda === 'USD' ? m.monto / tc : m.monto * tc;
 }
 function toPEN(m) {
   if (m.moneda === 'PEN') return m.monto;
-  return S.ajustes.tc ? m.monto * S.ajustes.tc : null;
+  const tc = tcDe(m);
+  return tc ? m.monto * tc : null;
 }
 // Efecto de un movimiento sobre el saldo de una cuenta (en tarjetas: sobre la deuda)
 function efectoEn(m, c) {
@@ -283,9 +298,9 @@ function efectoEn(m, c) {
     if (a == null) return null;
     if (m.tipo === 'gasto') { const t = nCuotas(m) > 1 ? (a * cuotaDe(m) * nCuotas(m)) / m.monto : a; d += cred ? t : -t; }
     else if (m.tipo === 'ingreso') d += cred ? -a : a;
-    else if (m.tipo === 'pago') d += cred ? a : -a;
+    else if (esInterno(m.tipo)) d += cred ? a : -a;
   }
-  if (dest && dest.id === c.id && m.tipo === 'pago' && (!orig || orig.id !== c.id)) {
+  if (dest && dest.id === c.id && esInterno(m.tipo) && (!orig || orig.id !== c.id)) {
     rel = true;
     const a = montoEn(m, c);
     if (a == null) return null;
@@ -293,11 +308,15 @@ function efectoEn(m, c) {
   }
   return rel ? d : undefined;
 }
+// ¿El saldo que cargaste ya incluía este movimiento? En un pago puede ser cierto para una cuenta y no para la otra.
+const yaEnSaldoDe = (m, c) => !!m.yaEnSaldo && (!m.yaEnSaldoIds || m.yaEnSaldoIds.includes(c.id));
+// Ahorro: cuentas que marcaste como ahorro o que miden una meta. No se cuentan como dinero para pagar tarjetas.
+const esAhorro = (c) => !!c && c.tipo !== 'credito' && c.tipo !== 'billetera' && (c.ahorro || S.planes.some((p) => p.modo === 'cuenta' && p.cuentaId === c.id));
 function saldoActual(c) {
   if (!c || c.tipo === 'billetera' || c.saldo == null) return null;
   let s = c.saldo;
   for (const m of S.movimientos) {
-    if (m.empresa || m.yaEnSaldo || !(m.creado > (c.saldoTs || 0))) continue;
+    if (m.empresa || yaEnSaldoDe(m, c) || !(m.creado > (c.saldoTs || 0))) continue;
     const e = efectoEn(m, c);
     if (e == null) continue;
     s += e;
@@ -305,7 +324,7 @@ function saldoActual(c) {
   return round2(s);
 }
 function patrimonio() {
-  const r = { liqPEN: 0, liqUSD: 0, debPEN: 0, debUSD: 0, sinSaldo: 0, conSaldo: 0 };
+  const r = { ahorro: 0, liqPEN: 0, liqUSD: 0, debPEN: 0, debUSD: 0, sinSaldo: 0, conSaldo: 0 };
   for (const c of S.cuentas) {
     if (!c.activa || c.tipo === 'billetera') continue;
     const s = saldoActual(c);
@@ -313,11 +332,13 @@ function patrimonio() {
     r.conSaldo++;
     if (c.tipo === 'credito') { if (c.moneda === 'USD') r.debUSD += s; else r.debPEN += s; }
     else if (c.moneda === 'USD') r.liqUSD += s; else r.liqPEN += s;
+    if (esAhorro(c)) r.ahorro += c.moneda === 'USD' ? s * (S.ajustes.tc || 0) : s;
   }
   const tc = S.ajustes.tc;
   r.liq = r.liqPEN + (tc ? r.liqUSD * tc : 0);
   r.deu = r.debPEN + (tc ? r.debUSD * tc : 0);
   r.neto = round2(r.liq - r.deu);
+  r.disponible = round2(r.liq - r.ahorro);
   r.usdSinConv = !tc && (r.liqUSD !== 0 || r.debUSD !== 0);
   return r;
 }
@@ -331,7 +352,8 @@ function ciclo(c) {
   const corteAnt = fechaDia(corte.getFullYear(), corte.getMonth() - 1, c.diaCorte);
   const corteSig = fechaDia(corte.getFullYear(), corte.getMonth() + 1, c.diaCorte);
   const pagoDe = (ct) => fechaDia(ct.getFullYear(), ct.getMonth() + (c.diaPago > c.diaCorte ? 0 : 1), c.diaPago);
-  return { corte, corteAnt, corteSig, pagoUlt: pagoDe(corte), pagoSig: pagoDe(corteSig) };
+  const corteAnt2 = fechaDia(corte.getFullYear(), corte.getMonth() - 2, c.diaCorte);
+  return { corte, corteAnt, corteAnt2, corteSig, pagoAnt: pagoDe(corteAnt), pagoUlt: pagoDe(corte), pagoSig: pagoDe(corteSig) };
 }
 /* ----- Compras en cuotas ----- */
 const nCuotas = (m) => (m.tipo === 'gasto' && m.cuotas > 1 ? m.cuotas : 1);
@@ -403,6 +425,20 @@ function pagosEntre(c, a, b) {
   }
   return round2(total);
 }
+// Estado de cuenta guardado para esa fecha de pago (se conserva también el anterior)
+const ecDe = (c, fecha) => [c.ec, c.ecAnt].find((x) => x && x.pagoFecha === iso(fecha)) || null;
+function ponerEC(c, ec) {
+  if (c.ec && ec && c.ec.pagoFecha !== ec.pagoFecha) c.ecAnt = c.ec;
+  c.ec = ec;
+}
+// Monto de un estado de cuenta: el que escribiste o, si no está, tus consumos de ese periodo
+function facturado(c, desde, hasta, vence) {
+  const ec = ecDe(c, vence);
+  const minimoEC = ec && ec.minimo != null ? ec.minimo : null;
+  if (ec && ec.monto != null) return { monto: ec.monto, exacto: true, minimoEC, ec };
+  const f = cargosEntre(c, desde, hasta);
+  return { monto: f.n ? Math.max(0, f.total) : null, exacto: false, minimoEC, ec };
+}
 function estadoTarjeta(c) {
   const deuda = saldoActual(c);
   // Límite: el propio o el de la línea compartida. El cupo se descuenta con la deuda de todas las tarjetas de la línea.
@@ -417,36 +453,48 @@ function estadoTarjeta(c) {
     c, deuda, moneda: c.moneda, limite, compartida, miembros, deudaLinea,
     cupo: limite != null && hayDeuda ? round2(limite - deudaLinea) : null,
     uso: limite ? Math.max(0, deudaLinea) / limite : null, cy: ciclo(c), proximoPago: null, aPagar: null,
-    fuente: '', minimo: c.minimo, cicloActual: null, pagado: 0, estimado: false,
+    fuente: '', minimo: c.minimo, cicloActual: null, pagado: 0, estimado: false, vencido: null,
   };
   const cy = e.cy;
   if (!cy) return e;
   const t = hoyDate();
   e.cicloActual = cargosEntre(c, cy.corte, t);
-  const usarEC = (fecha) => c.ec && c.ec.pagoFecha === iso(fecha);
-  if (t <= cy.pagoUlt) {
-    e.proximoPago = cy.pagoUlt;
-    if (usarEC(cy.pagoUlt)) { e.aPagar = c.ec.monto; e.minimo = c.ec.minimo ?? c.minimo; e.fuente = 'Según tu estado de cuenta'; }
-    else {
-      const f = cargosEntre(c, cy.corteAnt, cy.corte);
-      e.estimado = true;
-      e.aPagar = f.n ? f.total : null;
-      e.fuente = f.n ? `Estimado con tus consumos del ${fCorta(addDays(cy.corteAnt, 1))} al ${fCorta(cy.corte)}` : 'Sin consumos registrados en ese periodo';
-    }
-    e.pagado = pagosEntre(c, cy.corte, t);
-  } else {
-    e.proximoPago = cy.pagoSig;
-    if (usarEC(cy.pagoSig)) { e.aPagar = c.ec.monto; e.minimo = c.ec.minimo ?? c.minimo; e.fuente = 'Según tu estado de cuenta'; }
-    else {
-      e.estimado = true;
-      e.aPagar = e.cicloActual.n ? e.cicloActual.total : null;
-      e.fuente = e.cicloActual.n ? `Va sumando: consumos desde el ${fCorta(addDays(cy.corte, 1))} (cierra el ${fCorta(cy.corteSig)})` : `Ciclo en curso: cierra el ${fCorta(cy.corteSig)}`;
-    }
-    e.pagado = pagosEntre(c, cy.pagoUlt, t);
+  // Lo que quedó del último estado de cuenta cuya fecha de pago ya pasó
+  const enCurso = t > cy.pagoUlt; // ya pasó la fecha de pago y todavía no cierra el siguiente corte
+  const ant = enCurso
+    ? { ...facturado(c, cy.corteAnt, cy.corte, cy.pagoUlt), desde: cy.corte, vence: cy.pagoUlt }
+    : { ...facturado(c, cy.corteAnt2, cy.corteAnt, cy.pagoAnt), desde: cy.corteAnt, vence: cy.pagoAnt };
+  const hastaAnt = enCurso ? t : cy.corte;
+  const pagAnt = pagosEntre(c, ant.desde, hastaAnt);
+  const tarde = pagosEntre(c, ant.vence, hastaAnt); // pagos hechos después del vencimiento
+  const saldado = c.pagadoHasta && c.pagadoHasta >= iso(ant.vence);
+  const debido = ant.monto ?? ant.minimoEC; // si solo se conoce el mínimo, al menos eso
+  let pend = debido == null || saldado ? 0 : Math.max(0, debido - pagAnt);
+  // Lo pagado de más adelanta el siguiente. Si el monto era estimado, solo cuentan los pagos posteriores al vencimiento.
+  let sobra = debido == null || saldado ? tarde : Math.max(0, pagAnt - debido);
+  if (!ant.exacto) sobra = Math.min(sobra, tarde);
+
+  // Lo que toca pagar ahora
+  const act = enCurso ? facturado(c, cy.corte, t, cy.pagoSig) : facturado(c, cy.corteAnt, cy.corte, cy.pagoUlt);
+  e.proximoPago = enCurso ? cy.pagoSig : cy.pagoUlt;
+  e.minimo = act.minimoEC ?? c.minimo;
+  e.estimado = !act.exacto;
+  let pagado = enCurso ? 0 : pagosEntre(c, cy.corte, t);
+  if (!enCurso && !act.ec) { const x = Math.min(pend, pagado); pend -= x; pagado -= x; } // un pago atrasado cubre primero lo vencido
+  const faltaMin = (ant.minimoEC ?? c.minimo) != null ? (ant.minimoEC ?? c.minimo) - pagAnt - (enCurso ? 0 : pagosEntre(c, cy.corte, t)) : pend;
+  // Si ya tienes el estado de cuenta nuevo, el banco ya sumó ahí lo que faltaba
+  if (ant.vence < t && !(act.ec && !enCurso) && pend > 0.5 && faltaMin > 0.5) {
+    const monto = round2(deuda != null ? Math.min(pend, Math.max(0, deuda)) : pend);
+    if (monto > 0.5) e.vencido = { fecha: ant.vence, monto, minimo: Math.min(monto, round2(faltaMin)), estimado: !ant.exacto };
   }
-  if (e.aPagar != null) {
-    e.aPagar = Math.max(0, round2(e.aPagar - e.pagado));
-    if (deuda != null) e.aPagar = Math.min(e.aPagar, Math.max(0, deuda));
+  const arrastre = e.vencido || act.exacto ? 0 : pend;
+  if (act.exacto) e.fuente = 'Según tu estado de cuenta';
+  else if (enCurso) e.fuente = act.monto != null ? `Va sumando: consumos desde el ${fCorta(addDays(cy.corte, 1))} (cierra el ${fCorta(cy.corteSig)})` : `Ciclo en curso: cierra el ${fCorta(cy.corteSig)}`;
+  else e.fuente = act.monto != null ? `Estimado con tus consumos del ${fCorta(addDays(cy.corteAnt, 1))} al ${fCorta(cy.corte)}` : 'Sin consumos registrados en ese periodo';
+  e.pagado = round2(pagado + (act.exacto && !enCurso ? 0 : sobra));
+  if (act.monto != null || arrastre > 0) {
+    e.aPagar = Math.max(0, round2((act.monto || 0) + arrastre - e.pagado));
+    if (deuda != null) e.aPagar = Math.min(e.aPagar, Math.max(0, round2(deuda - (e.vencido ? e.vencido.monto : 0))));
   }
   return e;
 }
@@ -460,7 +508,7 @@ function resumenMes(mk) {
   };
   for (const pt of partesMes(mk)) {
     const m = pt.m;
-    const v = toPEN({ monto: pt.monto, moneda: m.moneda });
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda, tc: m.tc });
     if (m.empresa) { if (m.tipo === 'gasto') { r.empresa.n++; if (v != null) r.empresa.total += v; } continue; }
     if (m.tipo === 'ingreso') { if (v != null) r.ingresos += v; continue; }
     if (m.tipo !== 'gasto') continue;
@@ -493,7 +541,7 @@ function gastoHasta(mk, dia) {
   for (const pt of partesMes(mk)) {
     const m = pt.m;
     if (m.tipo !== 'gasto' || m.empresa || Number(pt.fecha.slice(8, 10)) > dia) continue;
-    const v = toPEN({ monto: pt.monto, moneda: m.moneda }); if (v != null) t += v;
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda, tc: m.tc }); if (v != null) t += v;
   }
   return t;
 }
@@ -564,12 +612,23 @@ function baseProyeccion(p) {
   if (depto && depto.modo === 'manual' && Number(depto.ahorrado) > 0) return { monto: Number(depto.ahorrado), txt: 'Ya ahorrado (plan Departamento)' };
   return { monto: 0, txt: 'Sin saldos cargados: parte de' };
 }
+const faltaPlan = (p) => Math.max(0, (Number(p.meta) || 0) - ahorradoPlan(p));
+const planesVivos = () => S.planes.filter((p) => faltaPlan(p) > 0);
+const asignadoPlanes = () => round2(planesVivos().reduce((t, p) => t + (p.aporte ?? 0), 0));
+// Parte del ahorro mensual que va a este plan: la que asignaste o, si no, lo que sobra en partes iguales
+function aportePlan(p) {
+  if (p.aporte != null) return p.aporte;
+  const am = S.ajustes.ahorroMensual;
+  if (am == null) return null;
+  const libres = planesVivos().filter((x) => x.aporte == null).length;
+  return round2(Math.max(0, am - asignadoPlanes()) / Math.max(1, libres));
+}
 function infoPlan(p) {
   const ah = ahorradoPlan(p);
   const meta = Number(p.meta) || 0;
   const falta = Math.max(0, meta - ah);
   const prog = meta ? Math.min(1, ah / meta) : 0;
-  const am = S.ajustes.ahorroMensual;
+  const am = aportePlan(p);
   let llegada = null, necesario = null, aportesObj = null, nAportes = null, totalLlegada = null, previo = null, sugerido = null;
   if (falta > 0 && am > 0) {
     nAportes = Math.ceil(falta / am);
@@ -583,7 +642,7 @@ function infoPlan(p) {
     }
   }
   if (falta > 0 && p.fechaObjetivo) { aportesObj = fechasAporte(p.fechaObjetivo).length; necesario = falta / Math.max(1, aportesObj); }
-  return { ah, meta, falta, prog, llegada, necesario, aportesObj, nAportes, totalLlegada, previo, sugerido };
+  return { aporte: am, ah, meta, falta, prog, llegada, necesario, aportesObj, nAportes, totalLlegada, previo, sugerido };
 }
 
 /* ----- Consejos automáticos (solo con tus números) ----- */
@@ -596,6 +655,7 @@ function consejos() {
   const tc = S.ajustes.tc;
   for (const c of tarjetas()) {
     const e = estadoTarjeta(c);
+    if (e.vencido) out.push({ tono: 'alerta', icono: '🚨', texto: `No veo registrado el pago de ${c.nombre} que vencía el ${fCorta(e.vencido.fecha)} (${money(e.vencido.monto, c.moneda)}). Si no lo pagaste, hazlo cuanto antes para no sumar mora.` });
     if (e.proximoPago && e.aPagar > 0) {
       const d = diasEntre(t, e.proximoPago);
       if (d >= 0 && d <= 5) out.push({ tono: 'alerta', icono: '⏰', texto: `Pago de ${c.nombre} ${enDias(e.proximoPago)} (${fCorta(e.proximoPago)}): aprox. ${money(e.aPagar, c.moneda)}. Deja el dinero listo en tu cuenta antes de esa fecha.` });
@@ -632,11 +692,11 @@ function consejos() {
     else out.push({ tono: 'bien', icono: '🧭', texto: `Vas bien con tu presupuesto: te quedan ${money(resto)} para ${quedan} días (${money(resto / quedan)} por día).` });
   }
   if (r.ingresos > 0 && r.total > r.ingresos) out.push({ tono: 'alerta', icono: '⚠️', texto: `Este mes gastaste ${money(r.total - r.ingresos)} más de lo que registraste como ingresos.` });
-  const am = S.ajustes.ahorroMensual;
   for (const pl of S.planes) {
     const ip = infoPlan(pl);
+    const am = ip.aporte;
     if (ip.necesario != null && am != null && pl.fechaObjetivo) {
-      if (ip.necesario > am) out.push({ tono: 'alerta', icono: pl.icono, texto: `Para "${pl.nombre}" al ${fMedia(pl.fechaObjetivo)} necesitas ahorrar ${money(ip.necesario)} al mes; hoy planeas ${money(am)}.` });
+      if (ip.necesario > am) out.push({ tono: 'alerta', icono: pl.icono, texto: `Para "${pl.nombre}" al ${fMedia(pl.fechaObjetivo)} necesitas ahorrar ${money(ip.necesario)} al mes; hoy le destinas ${money(am)}.` });
       else out.push({ tono: 'bien', icono: pl.icono, texto: `Con ${money(am)} al mes llegas a "${pl.nombre}" antes de tu fecha objetivo.` });
     }
   }
@@ -646,7 +706,7 @@ function consejos() {
   }
   const cuo = cuotasActivas();
   if (cuo.length) {
-    let mesPEN = 0; cuo.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda }) || 0; });
+    let mesPEN = 0; cuo.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda, tc: x.m.tc }) || 0; });
     out.push({ tono: 'info', icono: '💳', texto: `Tienes ${plural(cuo.length, 'compra', 'compras')} en cuotas: ${money(mesPEN)} al mes comprometidos. Evita sumar nuevas cuotas hasta terminar alguna.` });
   }
   const top = [...r.porCat.values()].sort((a, b) => b.total - a.total)[0];
@@ -717,6 +777,15 @@ function parseDictado(texto) {
       toks.splice(i, 3, { o: v, n: v });
     }
   }
+  // "12 soles con 50 (céntimos)" → 12.50
+  for (let i = 0; i + 2 < toks.length; i++) {
+    if (!/^\d+$/.test(toks[i].n) || !MONEDA_PAL[toks[i + 1].n]) continue;
+    const j = toks[i + 2].n === 'con' ? i + 3 : i + 2;
+    const c = toks[j]?.n || '', cent = /^(centimos?|cts)$/.test(toks[j + 1]?.n || '');
+    if (!/^\d{1,2}$/.test(c) || !(cent || (j === i + 3 && c.length === 2))) continue;
+    const v = `${toks[i].n}.${c.padStart(2, '0')}`;
+    toks.splice(i, j + (cent ? 2 : 1) - i, { o: v, n: v }, toks[i + 1]);
+  }
   const used = new Array(toks.length).fill(false);
 
   // Monto: preferimos el número que va junto a "soles"/"dólares"
@@ -743,14 +812,26 @@ function parseDictado(texto) {
     new Set([...(ALIAS[c.id] || []), norm(c.nombre)]).forEach((a) => alias.push({ id: c.id, parts: norm(a).split(/\s+/) }));
   }
   alias.sort((a, b) => b.parts.length - a.parts.length);
-  outer: for (const a of alias) {
-    for (let i = 0; i + a.parts.length <= toks.length; i++) {
-      if (a.parts.every((p, k) => toks[i + k].n === p && !used[i + k])) {
-        out.cuentaId = a.id;
-        for (let k = 0; k < a.parts.length; k++) used[i + k] = true;
-        if (toks[i - 1]?.n === 'diners') used[i - 1] = true;
-        break outer;
-      }
+  const calza = (a, i) => i >= 0 && i + a.parts.length <= toks.length && a.parts.every((p, k) => toks[i + k].n === p && !used[i + k]);
+  const buscar = (lista) => { for (const a of lista) for (let i = 0; i < toks.length; i++) if (calza(a, i)) return { a, i }; return null; };
+  const marcar = (desde, hasta) => { for (let k = desde; k < hasta; k++) used[k] = true; };
+  const esBilletera = (a) => getCuenta(a.id).tipo === 'billetera';
+  // Yape y Plin mandan: en «plin del BBVA», BBVA solo dice de qué banco es (no es la tarjeta BBVA)
+  const billetera = buscar(alias.filter(esBilletera));
+  const hallado = billetera || buscar(alias);
+  if (hallado) {
+    const { a, i } = hallado;
+    const fin = i + a.parts.length;
+    out.cuentaId = a.id;
+    marcar(i, fin);
+    if (toks[i - 1]?.n === 'diners') used[i - 1] = true;
+    if (billetera) {
+      const bancos = alias.filter((x) => !esBilletera(x) && getCuenta(x.id).tipo !== 'efectivo');
+      const nexo = (k) => ['de', 'del', 'el', 'la', 'mi', 'con'].includes(toks[k]?.n);
+      let d = fin; while (nexo(d)) d++;
+      const der = bancos.find((x) => calza(x, d));
+      if (der) marcar(fin, d + der.parts.length);
+      else { const izq = bancos.find((x) => calza(x, i - x.parts.length)); if (izq) marcar(i - izq.parts.length, i); }
     }
   }
   toks.forEach((t, i) => { if (t.n === 'diners' && !used[i]) { used[i] = true; if (!out.cuentaId) out.ambigua = 'Diners'; } });
@@ -952,7 +1033,7 @@ function cuotasHTML() {
   const lst = cuotasActivas();
   if (!lst.length) return '';
   let mesPEN = 0;
-  lst.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda }) || 0; });
+  lst.forEach((x) => { mesPEN += toPEN({ monto: x.cuota, moneda: x.m.moneda, tc: x.m.tc }) || 0; });
   const fin = lst.reduce((a, x) => (x.fin > a ? x.fin : a), lst[0].fin);
   const filas = lst.map((x) => `<button class="row" data-action="edit-mov" data-id="${x.m.id}"><div class="row-main"><div class="row-title">${esc(x.m.descripcion || 'Compra en cuotas')}</div>
     <div class="row-sub">${esc(nombreCuenta(x.m.cuentaId) || '')} · cuota ${Math.min(x.n, x.pagadas + 1)} de ${x.n} · termina ${MESES_C[x.fin.getMonth()]} ${x.fin.getFullYear()}${x.cuota * x.n - x.m.monto > 0.5 ? ` · intereses ${money(x.cuota * x.n - x.m.monto, x.m.moneda)}` : ''}</div>
@@ -967,11 +1048,30 @@ function bannersHTML() {
   if (S.ejemplo) {
     h += `<div class="banner banner-demo"><div class="b-ico">${ICON.info}</div><div><b>Estás viendo datos de ejemplo ficticios</b>Sirven solo para probar. No cargues tus datos reales hasta borrarlos.<div class="b-actions"><button class="btn btn-white" data-action="borrar-ejemplo">Borrar ejemplo</button></div></div></div>`;
   }
+  h += vencidosHTML() + sinVincularHTML();
   const d = diasSinExportar();
   if (hayDatosReales() && (d == null || d > 7)) {
     h += `<div class="banner banner-warn"><div class="b-ico">${ICON.alert}</div><div><b>${d == null ? 'Aún no has hecho tu primer respaldo' : `Hace ${d} días que no exportas tu respaldo`}</b>Tus datos viven solo en este iPhone. Guarda una copia en Archivos de iCloud Drive.<div class="b-actions"><button class="btn btn-white" data-action="exportar">Exportar ahora</button></div></div></div>`;
   }
   return h;
+}
+function vencidosHTML() {
+  const lst = tarjetas().map((c) => estadoTarjeta(c)).filter((e) => e.vencido);
+  if (!lst.length) return '';
+  return `<div class="banner banner-bad"><div class="b-ico">${ICON.alert}</div><div style="flex:1;min-width:0"><b>No veo registrado el pago de ${plural(lst.length, 'tarjeta', 'tarjetas')}</b>Revisa en tu banco si ya pagaste.
+    ${lst.map((e) => `<div class="venc"><div><strong>${esc(e.c.nombre)}</strong> · ${e.vencido.estimado ? (e.vencido.minimo === e.vencido.monto ? 'al menos ' : 'aprox. ') : ''}${money(e.vencido.monto, e.moneda)}<small>Venció el ${fCorta(e.vencido.fecha)}${e.vencido.minimo < e.vencido.monto ? ` · mínimo ${money(e.vencido.minimo, e.moneda)}` : ''}</small></div>
+      <div class="b-actions"><button class="btn btn-white" data-action="registrar-pago" data-id="${e.c.id}">Registrar pago</button><button class="btn" data-action="ya-pague" data-id="${e.c.id}">Ya está en mi saldo</button></div></div>`).join('')}</div></div>`;
+}
+// Yape o Plin sin cuenta: el gasto se anota, pero no descuenta saldo. Se elige aquí con un toque.
+function sinVincularHTML() {
+  if (S.ejemplo || !hayDatosReales()) return '';
+  const opciones = S.cuentas.filter((c) => c.activa && c.tipo === 'debito' && c.moneda === 'PEN' && !esAhorro(c));
+  return S.cuentas.filter((c) => c.activa && c.tipo === 'billetera' && !resolveCuenta(c.id)).map((b) => {
+    const banco = norm(b.asociadaTexto);
+    const lst = [...opciones].sort((x, y) => (banco && norm(y.nombre).includes(banco) ? 1 : 0) - (banco && norm(x.nombre).includes(banco) ? 1 : 0)).slice(0, 4);
+    return `<div class="banner banner-warn"><div class="b-ico">${ICON.phone}</div><div><b>¿De qué cuenta sale tu ${esc(b.nombre)}?</b>Mientras no la elijas, lo que pagas con ${esc(b.nombre)} no descuenta saldo.
+      <div class="b-actions">${lst.map((c) => `<button class="btn btn-white" data-action="vincular" data-id="${b.id}" data-cuenta="${c.id}">${esc(c.nombre)}</button>`).join('')}<button class="btn" data-action="edit-cuenta" data-id="${b.id}">Otra o no lo uso</button></div></div></div>`;
+  }).join('');
 }
 function heroHTML(p) {
   const ok = p.conSaldo > 0;
@@ -1007,6 +1107,8 @@ function pagosHTML(p) {
   if (!items.length) return '';
   const tc = S.ajustes.tc;
   let tPEN = 0, tUSD = 0, sinMonto = 0;
+  const vencidos = tarjetas().map((c) => estadoTarjeta(c)).filter((e) => e.vencido);
+  vencidos.forEach((e) => { if (e.moneda === 'USD') tUSD += e.vencido.monto; else tPEN += e.vencido.monto; });
   const rows = items.map((e) => {
     const d = diasEntre(hoyDate(), e.proximoPago);
     if (e.aPagar == null) sinMonto++; else if (e.moneda === 'USD') tUSD += e.aPagar; else tPEN += e.aPagar;
@@ -1017,13 +1119,20 @@ function pagosHTML(p) {
       <div class="row-end">${monto}</div></button>`;
   }).join('');
   const totalPEN = tPEN + (tc ? tUSD * tc : 0);
-  const falta = p.conSaldo ? totalPEN - p.liq : null;
+  const falta = p.conSaldo ? round2(totalPEN - p.disponible) : null;
+  const incompleto = sinMonto > 0 || (tUSD > 0 && !tc);
+  const veredicto = falta == null ? '' : falta > 0
+    ? `<div class="t-line"><span>${incompleto ? 'Te faltan al menos' : 'Te faltan en tus cuentas'}</span><b>${money(falta)}</b></div>`
+    : incompleto ? `<div class="t-line"><span>Aún no sé si te alcanza: ${sinMonto ? `falta el monto de ${plural(sinMonto, 'tarjeta', 'tarjetas')}` : 'falta tu tipo de cambio'}</span></div>`
+      : `<div class="t-line"><span>Tu dinero disponible alcanza</span><b>sobran ${money(-falta)}</b></div>`;
   return sec('Próximos pagos de tarjetas', `${rows}
     <div class="total-box">
       <div class="t-line t-big"><span>Total a pagar en el periodo</span><b>${money(tc ? totalPEN : tPEN)}</b></div>
       ${tUSD && !tc ? `<div class="t-line"><span>Más en dólares</span><b>${money(tUSD, 'USD')}</b></div>` : ''}
       ${tUSD && tc ? `<div class="t-line"><span>Incluye en dólares</span><b>${money(tUSD, 'USD')}</b></div>` : ''}
-      ${falta != null ? `<div class="t-line"><span>${falta > 0 ? 'Te faltan en tus cuentas' : 'Tu dinero líquido alcanza'}</span><b>${falta > 0 ? money(falta) : `sobran ${money(-falta)}`}</b></div>` : ''}
+      ${vencidos.length ? `<div class="t-line"><span class="txt-bad">Incluye ${plural(vencidos.length, 'pago vencido', 'pagos vencidos')}</span></div>` : ''}
+      ${veredicto}
+      ${falta != null && p.ahorro > 0 ? `<div class="t-line"><span>Sin tocar tu ahorro</span><b>${money(p.ahorro)}</b></div>` : ''}
     </div>
     <div class="card-note">Aproximado con lo que registras y tus estados de cuenta. ${sinMonto ? `${plural(sinMonto, 'tarjeta', 'tarjetas')} sin monto: toca para ingresar el estado de cuenta.` : 'Toca una tarjeta para ingresar el monto exacto del estado de cuenta.'}</div>`,
     '<span class="badge">Estimación</span>');
@@ -1036,6 +1145,7 @@ function tarjetaHTML(e) {
   if (e.aPagar != null) foot.push(`<span>A pagar ${e.estimado ? 'aprox.' : ''}: <b>${money(e.aPagar, c.moneda)}</b>${e.minimo ? ` · mínimo <b>${money(e.minimo, c.moneda)}</b>` : ''}</span>`);
   else if (e.minimo) foot.push(`<span>Pago mínimo: <b>${money(e.minimo, c.moneda)}</b></span>`);
   if (e.cy && e.cicloActual && e.cicloActual.n) foot.push(`<span>Consumos desde el corte del ${fCorta(e.cy.corte)}: <b>${money(e.cicloActual.total, c.moneda)}</b></span>`);
+  if (e.vencido) foot.unshift(`<span class="txt-bad">Venció el ${fCorta(e.vencido.fecha)}: ${money(e.vencido.monto, c.moneda)} sin pago registrado</span>`);
   if (!e.cy) foot.push('<span class="muted">Agrega día de corte y de pago para ver tus fechas</span>');
   return `<button class="tcard wallet" style="${estiloTarjeta(c)}" data-action="edit-cuenta" data-id="${c.id}">
     <div class="tcard-head"><span class="tcard-id"><span class="chip-oro"></span><span class="tcard-name">${esc(c.nombre)}</span></span><span class="badge badge-gray">${c.moneda}${c.compraPEN ? ' · compras en S/' : ''}</span></div>
@@ -1058,6 +1168,7 @@ function lineaHTML(p) {
   const filas = miembros.map((m) => {
     const e = estadoTarjeta(m);
     const det = [];
+    if (e.vencido) det.push(`<span class="txt-bad">Venció el ${fCorta(e.vencido.fecha)}: ${money(e.vencido.monto, cur)}</span>`);
     if (e.proximoPago) det.push(`Pago ${fCorta(e.proximoPago)} (${enDias(e.proximoPago)})`);
     if (e.aPagar != null) det.push(`a pagar ${e.estimado ? 'aprox. ' : ''}<b>${money(e.aPagar, cur)}</b>`);
     if (e.minimo) det.push(`mín. ${money(e.minimo, cur)}`);
@@ -1124,12 +1235,13 @@ function planCardHTML(pl, compacto = false) {
   if (pl.modo === 'cuenta') facts.push(`<span>Usa el saldo de <b>${esc(nombreCuenta(pl.cuentaId) || 'una cuenta que ya no existe')}</b></span>`);
   if (ip.llegada) {
     const fl = (d) => `${d.getDate()} ${MESES_C[d.getMonth()]} ${d.getFullYear()}`;
-    facts.push(`<span>A tu ritmo (${money(S.ajustes.ahorroMensual)}/mes, el día ${diaAhorro()}) llegas el <b>${fl(ip.llegada)}</b>, con tu aporte n.º ${ip.nAportes}: tendrías <b>${money(ip.totalLlegada)}</b>${ip.totalLlegada > ip.meta ? ` (${money(ip.totalLlegada - ip.meta)} más que la meta)` : ''} · estimado</span>`);
+    facts.push(`<span>A tu ritmo (${money(ip.aporte)}/mes, el día ${diaAhorro()}) llegas el <b>${fl(ip.llegada)}</b>, con tu aporte n.º ${ip.nAportes}: tendrías <b>${money(ip.totalLlegada)}</b>${ip.totalLlegada > ip.meta ? ` (${money(ip.totalLlegada - ip.meta)} más que la meta)` : ''} · estimado</span>`);
     if (ip.previo) {
       facts.push(`<span>Un mes antes, el ${fl(ip.previo.fecha)}, tendrías ${money(ip.previo.total)}: te faltarían <b>${money(ip.previo.falta)}</b>.</span>`);
       facts.push(`<span>💡 Si ahorras <b>${money(ip.sugerido)}</b> al mes, llegas un mes antes (${fl(ip.previo.fecha)}).</span>`);
     }
   }
+  if (ip.falta > 0 && ip.aporte === 0) facts.push('<span>No le queda ahorro mensual: ya lo asignaste a tus otras metas.</span>');
   if (ip.necesario != null) facts.push(`<span>Para el ${fMedia(pl.fechaObjetivo)} necesitas <b>${money(ip.necesario)}</b> al mes</span>`);
   return `<section class="card">
     <div class="plan-head"><div class="plan-ico">${esc(pl.icono)}</div><div class="row-main"><h3>${esc(pl.nombre)}</h3>${pl.motivo ? `<p>${esc(pl.motivo)}</p>` : ''}</div>
@@ -1137,6 +1249,7 @@ function planCardHTML(pl, compacto = false) {
     <div class="progress"><i style="width:${(ip.prog * 100).toFixed(1)}%"></i></div>
     <div class="goal-nums"><span class="big">${money(ip.ah)}</span><span class="of">de ${money(ip.meta)}<br>${pct(ip.prog)}</span></div>
     <div class="facts">${facts.join('')}</div>
+    ${!compacto && pl.modo === 'cuenta' && getCuenta(pl.cuentaId) ? `<button class="btn btn-block" style="margin-top:12px" data-action="transferir-plan" data-id="${pl.id}">+ Pasar dinero a esta cuenta</button>` : ''}
     ${!compacto && pl.modo === 'manual' ? `<div class="btn-row" style="margin-top:12px"><button class="btn" data-action="aporte-plan" data-id="${pl.id}" data-signo="1">+ Aportar</button><button class="btn" data-action="aporte-plan" data-id="${pl.id}" data-signo="-1">− Retirar</button></div>` : ''}
   </section>`;
 }
@@ -1161,7 +1274,7 @@ function proyeccionHTML(p) {
       const base = depto.modo === 'cuenta' ? `el saldo de ${esc(nombreCuenta(depto.cuentaId) || 'tu cuenta')}` : depto.modo === 'neto' ? 'tu saldo neto' : 'tus aportes registrados';
       const fl = (d) => `${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
       if (ip.meta && ip.falta <= 0) extra = `<p><b>Depa:</b> ya tienes ${money(ip.ah)} (${base}) y tu meta es ${money(ip.meta)}. ¡Meta alcanzada! 🎉</p>`;
-      else if (ip.llegada) extra = `<p><b>Depa:</b> llevas ${money(ip.ah)} (${base}) de tu meta de ${money(ip.meta)}. Te faltan ${money(ip.falta)}: con ${plural(ip.nAportes, 'aporte', 'aportes')} de ${money(am)} llegas el <b>${fl(ip.llegada)}</b>.</p>`;
+      else if (ip.llegada) extra = `<p><b>Depa:</b> llevas ${money(ip.ah)} (${base}) de tu meta de ${money(ip.meta)}. Te faltan ${money(ip.falta)}: con ${plural(ip.nAportes, 'aporte', 'aportes')} de ${money(ip.aporte)} llegas el <b>${fl(ip.llegada)}</b>.</p>`;
     }
     const rango = aportes.length ? ` (del ${fCorta(aportes[0])} al ${fCorta(aportes[aportes.length - 1])})` : '';
     res = `<div class="proy-result"><span class="eyebrow">Al ${fMedia(fecha)} tendrías aprox.</span><div class="big">${money(total)}</div>
@@ -1192,6 +1305,7 @@ function filtrarMovs() {
       if (ui.filtro === 'gasto' && m.tipo !== 'gasto') return false;
       if (ui.filtro === 'ingreso' && m.tipo !== 'ingreso') return false;
       if (ui.filtro === 'pago' && m.tipo !== 'pago') return false;
+      if (ui.filtro === 'transferencia' && m.tipo !== 'transferencia') return false;
       if (ui.filtro === 'porconfirmar' && !(m.tipo === 'gasto' && (!m.cuentaId || !m.categoriaId))) return false;
     }
     if (q) {
@@ -1220,10 +1334,10 @@ function movItemHTML(it) {
   if (m.tipo === 'gasto') {
     sub = `${cu ? esc(cu.nombre) : 'Cuenta por confirmar'} · ${cat ? esc(cat.nombre) : 'Categoría por confirmar'}`;
     if (!cu || !cat) tags.push('<span class="badge badge-warn">Por confirmar</span>');
-    const v = toPEN({ monto: montoVer, moneda: m.moneda });
+    const v = toPEN({ monto: montoVer, moneda: m.moneda, tc: m.tc });
     if (!k && v != null && v > 0 && v <= umbralHormiga() && !m.empresa) tags.push('<span class="badge badge-gray">🐜 Hormiga</span>');
   } else if (m.tipo === 'ingreso') sub = `Ingreso a ${cu ? esc(cu.nombre) : 'cuenta por confirmar'}`;
-  else sub = `${cu ? esc(cu.nombre) : 'Origen por confirmar'} → ${esc(nombreCuenta(m.destinoId) || 'tarjeta')}`;
+  else sub = `${cu ? esc(cu.nombre) : 'Origen por confirmar'} → ${esc(nombreCuenta(m.destinoId) || (m.tipo === 'pago' ? 'tarjeta' : 'cuenta por confirmar'))}`;
   if (m.empresa) tags.push('<span class="badge">Empresa</span>');
   if (m.montoCargo != null) tags.push(`<span class="badge badge-gray">Cargo ${money(m.montoCargo, 'USD')}</span>`);
   if (m.yaEnSaldo) tags.push('<span class="badge badge-gray">Ya en saldo</span>');
@@ -1233,12 +1347,12 @@ function movItemHTML(it) {
     if (k === 1) tags.push(`<span class="badge badge-gray">Compra de ${money(m.monto, m.moneda)}</span>`);
   }
   if (m.demo) tags.push('<span class="badge badge-gray">Ejemplo</span>');
-  const ico = m.tipo === 'ingreso' ? ICON.arrowIn : m.tipo === 'pago' ? ICON.swap : cu?.tipo === 'credito' ? ICON.card : cu?.tipo === 'billetera' ? ICON.phone : cu?.tipo === 'efectivo' ? ICON.cash : ICON.tag;
+  const ico = m.tipo === 'ingreso' ? ICON.arrowIn : esInterno(m.tipo) ? ICON.swap : cu?.tipo === 'credito' ? ICON.card : cu?.tipo === 'billetera' ? ICON.phone : cu?.tipo === 'efectivo' ? ICON.cash : ICON.tag;
   const sign = m.tipo === 'ingreso' ? '+' : m.tipo === 'gasto' ? '−' : '';
-  const cls = m.tipo === 'ingreso' ? 'amt-ingreso' : m.tipo === 'pago' ? 'amt-pago' : '';
+  const cls = m.tipo === 'ingreso' ? 'amt-ingreso' : esInterno(m.tipo) ? 'amt-pago' : '';
   return `<button class="row" data-action="edit-mov" data-id="${m.id}">
     <div class="ico">${ico}</div>
-    <div class="row-main"><div class="row-title">${esc(m.descripcion || (m.tipo === 'pago' ? 'Pago de tarjeta' : '(sin descripción)'))}${k ? ` · cuota ${k}/${it.n}` : ''}</div><div class="row-sub">${sub}</div>${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
+    <div class="row-main"><div class="row-title">${esc(m.descripcion || ({ pago: 'Pago de tarjeta', transferencia: 'Transferencia' }[m.tipo] || '(sin descripción)'))}${k ? ` · cuota ${k}/${it.n}` : ''}</div><div class="row-sub">${sub}</div>${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}</div>
     <div class="row-end ${cls}">${sign}${money(montoVer, m.moneda)}</div></button>`;
 }
 function listaMovsHTML() {
@@ -1247,7 +1361,7 @@ function listaMovsHTML() {
   const grupos = new Map();
   movs.forEach((it) => { if (!grupos.has(it.fecha)) grupos.set(it.fecha, []); grupos.get(it.fecha).push(it); });
   return [...grupos.entries()].map(([f, ms]) => {
-    const tot = ms.filter((it) => it.m.tipo === 'gasto').reduce((s, it) => s + (toPEN({ monto: it.monto, moneda: it.m.moneda }) || 0), 0);
+    const tot = ms.filter((it) => it.m.tipo === 'gasto').reduce((s, it) => s + (toPEN({ monto: it.monto, moneda: it.m.moneda, tc: it.m.tc }) || 0), 0);
     return `<div class="day-head"><span>${cap(fLarga(f))}${f.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${f.slice(0, 4)}` : ''}</span>${tot ? `<b>${money(tot)}</b>` : ''}</div><div class="day-group">${ms.map(movItemHTML).join('')}</div>`;
   }).join('');
 }
@@ -1258,10 +1372,11 @@ function vMovimientos() {
     gasto: enMes.filter((m) => !m.empresa && m.tipo === 'gasto').length,
     ingreso: enMes.filter((m) => !m.empresa && m.tipo === 'ingreso').length,
     pago: enMes.filter((m) => !m.empresa && m.tipo === 'pago').length,
+    transferencia: enMes.filter((m) => m.tipo === 'transferencia').length,
     porconfirmar: enMes.filter((m) => !m.empresa && m.tipo === 'gasto' && (!m.cuentaId || !m.categoriaId)).length,
     empresa: enMes.filter((m) => m.empresa).length,
   };
-  const labels = { todos: 'Todos', gasto: 'Gastos', ingreso: 'Ingresos', pago: 'Pagos', porconfirmar: 'Por confirmar', empresa: 'Pagado por empresa' };
+  const labels = { todos: 'Todos', gasto: 'Gastos', ingreso: 'Ingresos', pago: 'Pagos', transferencia: 'Transferencias', porconfirmar: 'Por confirmar', empresa: 'Pagado por empresa' };
   const r = resumenMes(ui.mesMov);
   const resumen = ui.filtro === 'empresa'
     ? `<div class="banner"><div class="b-ico">${ICON.building}</div><div><b>Pagado por la empresa: ${money(r.empresa.total)}</b>Lista aparte. Estos gastos no entran en tu ahorro ni en tus totales.</div></div>`
@@ -1373,9 +1488,12 @@ function vAnalisis() {
 /* ---------------- PLANES ---------------- */
 function vPlanes() {
   const am = S.ajustes.ahorroMensual;
+  const vivos = planesVivos().length, asig = asignadoPlanes();
+  const reparto = am > 0 && asig > am ? `<div class="card-note txt-bad">Asignaste ${money(asig)} al mes entre tus metas, más que tu ahorro de ${money(am)}. Ajusta el aporte de alguna.</div>`
+    : am > 0 && vivos > 1 ? '<div class="card-note">Se reparte entre tus metas pendientes. Para darle más a una, toca «Editar» y pon su aporte al mes.</div>' : '';
   return `<h1 class="view-title">Planes de ahorro</h1>
     <p class="view-sub">Tus metas con su motivo. Todo editable.</p>
-    ${sec('Tu ahorro mensual', `<label class="field"><span>¿Cuánto ahorras al mes? (lo escribes tú)</span><input inputmode="decimal" data-bind="ahorroMensual" placeholder="0.00" value="${am ?? ''}"></label><div class="card-note">Se usa para estimar cuándo llegas a cada meta y para la proyección.</div>`)}
+    ${sec('Tu ahorro mensual', `<label class="field"><span>¿Cuánto ahorras al mes? (lo escribes tú)</span><input inputmode="decimal" data-bind="ahorroMensual" placeholder="0.00" value="${am ?? ''}"></label><div class="card-note">Se usa para estimar cuándo llegas a cada meta y para la proyección.</div>${reparto}`)}
     ${S.planes.map((p) => planCardHTML(p)).join('')}
     <button class="btn btn-block" data-action="nuevo-plan">+ Nuevo plan de ahorro</button>
     ${consejosHTML(0)}`;
@@ -1456,12 +1574,13 @@ function opcionesCuenta(sel, tipo) {
   const liq = act.filter((c) => c.tipo !== 'credito');
   const cred = act.filter((c) => c.tipo === 'credito');
   let h = `<option value="" ${!sel ? 'selected' : ''}>Por confirmar</option>`;
-  if (tipo === 'pago') return h + liq.map(op).join('');
+  if (esInterno(tipo)) return h + liq.map(op).join('');
   if (cred.length) h += `<optgroup label="Tarjetas de crédito">${cred.map(op).join('')}</optgroup>`;
   h += `<optgroup label="Cuentas, billeteras y efectivo">${liq.map(op).join('')}</optgroup>`;
   return h;
 }
-function opcionesTarjeta(sel) {
+function opcionesDestino(sel, tipo) {
+  if (tipo === 'transferencia') return `<option value="">Elige la cuenta</option>` + S.cuentas.filter((c) => (c.tipo === 'debito' || c.tipo === 'efectivo') && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
   return `<option value="">Elige la tarjeta</option>` + S.cuentas.filter((c) => c.tipo === 'credito' && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
 }
 function opcionesCategoria(sel) {
@@ -1476,13 +1595,13 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
   const edit = !!m;
   m = m || { tipo: tipoInicial, monto: null, moneda: 'PEN', montoCargo: null, descripcion: '', cuentaId: '', destinoId: '', categoriaId: '', fecha: hoyISO(), empresa: false, nota: '', fijoId: '', ...(preset || {}) };
   const fijo = getFijo(m.fijoId);
-  const html = `<form data-form="mov" class="form" autocomplete="off" novalidate ${edit ? '' : 'data-nuevo="1"'}>
+  const html = `<form data-form="mov" class="form" autocomplete="off" novalidate ${edit ? '' : 'data-nuevo="1"'} ${m.yaEnSaldo ? 'data-ensaldo="1"' : ''}>
     <input type="hidden" name="id" value="${esc(m.id || '')}">
     <input type="hidden" name="tipo" value="${m.tipo}">
     <input type="hidden" name="fijoId" value="${esc(m.fijoId || '')}">
     <input type="hidden" name="moneda" value="${m.moneda}">
     ${head(edit ? 'Editar movimiento' : 'Nuevo movimiento')}
-    <div class="seg">${[['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['pago', 'Pago tarjeta']].map(([k, l]) => `<button type="button" data-action="mov-tipo" data-v="${k}" class="${m.tipo === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="seg seg-tipo">${[['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['pago', 'Pagar tarjeta'], ['transferencia', 'Transferir']].map(([k, l]) => `<button type="button" data-action="mov-tipo" data-v="${k}" class="${m.tipo === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${fijo ? `<div class="banner"><div class="b-ico">📌</div><div><b>Gasto fijo: ${esc(fijo.descripcion)}</b>Revisa el monto (si este mes fue distinto, cámbialo) y guarda.</div></div>` : ''}
     ${edit || fijo ? '' : `<div class="dictado"><label for="f-dictado"><span class="mic">${ICON.mic}</span> Dicta o escribe en una línea</label>
       <input id="f-dictado" name="dictado" type="text" placeholder="Ej: almuerzo 12 soles Yape" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -1502,14 +1621,14 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
       <label class="field" data-cm="cuota"><span>Cuota que te cobran al mes</span><input name="cuotaMonto" inputmode="decimal" placeholder="Ej: 224.50" value="${m.cuotaMonto ?? ''}"></label>
       <div class="cuota-prev" id="cuota-prev"></div>
     </div>
-    <label class="field" data-show="cargo"><span>Monto cargado en dólares (opcional)</span><input name="montoCargo" inputmode="decimal" placeholder="US$ 0.00" value="${m.montoCargo ?? ''}">
-      <small>Compras en soles pero la tarjeta te cobra en dólares: anota aquí lo que te cargan en US$. Se guardan los dos montos.</small></label>
+    <label class="field" data-show="cargo"><span id="lbl-cargo">Monto cargado en dólares (opcional)</span><input name="montoCargo" inputmode="decimal" placeholder="US$ 0.00" value="${m.montoCargo ?? ''}">
+      <small id="hint-cargo"></small></label>
     <label class="field"><span>Descripción</span><input name="descripcion" value="${esc(m.descripcion)}" placeholder="¿En qué fue?" autocapitalize="sentences"></label>
     <label class="field"><span id="lbl-cuenta">Pagado con</span><select name="cuentaId">${opcionesCuenta(m.cuentaId, m.tipo)}</select><small id="hint-cuenta"></small></label>
-    <label class="field" data-show="destino"><span>Tarjeta que pagas</span><select name="destinoId">${opcionesTarjeta(m.destinoId)}</select></label>
+    <label class="field" data-show="destino"><span id="lbl-destino">Tarjeta que pagas</span><select name="destinoId">${opcionesDestino(m.destinoId, m.tipo)}</select></label>
     <label class="field" data-show="categoria"><span>Categoría</span><select name="categoriaId">${opcionesCategoria(m.categoriaId)}</select></label>
     <label class="field"><span>Fecha</span><input type="date" name="fecha" value="${m.fecha}"></label>
-    <label class="switch" data-show="ensaldo"><input type="checkbox" name="yaEnSaldo" ${m.yaEnSaldo ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Ya está incluido en el saldo que cargaste</b><small>Es anterior al <span id="ensaldo-fecha"></span>, cuando pusiste el saldo de esta cuenta. Se guarda para tus análisis sin descontarlo otra vez.</small></span></label>
+    <label class="switch" data-show="ensaldo"><input type="checkbox" name="yaEnSaldo" ${m.yaEnSaldo ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Ya está incluido en el saldo que cargaste</b><small><span id="ensaldo-txt"></span> Se guarda para tus análisis sin descontarlo otra vez.</small></span></label>
     <label class="switch" data-show="empresa"><input type="checkbox" name="empresa" ${m.empresa ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Pagado por la empresa</b><small>Va a una lista aparte y no entra en tu ahorro.</small></span></label>
     <label class="field"><span>Nota (opcional)</span><input name="nota" value="${esc(m.nota)}"></label>
     ${edit || fijo ? '' : `<label class="switch" data-show="categoria"><input type="checkbox" name="repetir"><span class="switch-ui"></span><span class="switch-txt"><b>Repetir cada mes (gasto fijo)</b><small>Lo guardo como gasto fijo y cada mes te recuerdo registrarlo.</small></span></label>`}
@@ -1533,6 +1652,11 @@ function onMovInput(e) {
   else if (t.name) t.dataset.touched = '1';
   syncMovForm(f);
 }
+// Cuentas del movimiento cuyo saldo se cargó después de esa fecha (en un pago puede ser solo una de las dos)
+function cuentasQueYaLoIncluyen(tipo, cuentaId, destinoId, fecha) {
+  if (!fecha) return [];
+  return [resolveCuenta(cuentaId), esInterno(tipo) ? resolveCuenta(destinoId) : null].filter((c) => c && c.saldoTs && fecha < iso(new Date(c.saldoTs)));
+}
 function syncMovForm(f) {
   const tipo = f.elements.tipo.value;
   const moneda = f.elements.moneda.value;
@@ -1540,18 +1664,23 @@ function syncMovForm(f) {
   $$('[data-action="mov-moneda"]', f).forEach((b) => b.classList.toggle('on', b.dataset.v === moneda));
   $('#monto-cur', f).textContent = sym(moneda);
   const selCu = f.elements.cuentaId.value;
-  const objetivo = tipo === 'pago' ? resolveCuenta(f.elements.destinoId.value) : resolveCuenta(selCu);
-  const cargo = tipo !== 'ingreso' && objetivo && objetivo.tipo === 'credito' && objetivo.moneda === 'USD' && moneda === 'PEN';
-  // ¿Es un movimiento anterior al día en que cargaste el saldo de esa cuenta? Entonces ya está dentro del saldo.
-  const fechaSaldo = (c) => (c && c.saldoTs ? iso(new Date(c.saldoTs)) : null);
-  const fechas = [resolveCuenta(selCu), tipo === 'pago' ? resolveCuenta(f.elements.destinoId.value) : null].map(fechaSaldo).filter(Boolean);
-  const fMov = f.elements.fecha.value;
-  const ensaldo = !!fMov && fechas.some((fs) => fMov < fs);
+  const origen = resolveCuenta(selCu);
+  const destino = esInterno(tipo) ? resolveCuenta(f.elements.destinoId.value) : null;
+  const cargo = tipo !== 'ingreso' && moneda === 'PEN' && [origen, destino].some((c) => c && c.moneda === 'USD');
+  $('#lbl-cargo', f).textContent = destino ? '¿Cuántos dólares fueron? (opcional)' : 'Monto cargado en dólares (opcional)';
+  $('#hint-cargo', f).textContent = destino
+    ? 'Una de las cuentas está en dólares: anota los US$ exactos. Si lo dejas vacío, uso tu tipo de cambio.'
+    : 'Compras en soles pero te cobran en dólares: anota aquí lo que te cargan en US$. Se guardan los dos montos.';
+  // ¿Es un movimiento anterior al día en que cargaste el saldo de esa cuenta? Entonces ya está dentro de ese saldo.
+  const incluidas = cuentasQueYaLoIncluyen(tipo, selCu, f.elements.destinoId.value, f.elements.fecha.value);
+  const ensaldo = incluidas.length > 0 || !!f.dataset.ensaldo;
   const chk = f.elements.yaEnSaldo;
-  if (ensaldo && f.dataset.nuevo && !chk.dataset.touched) chk.checked = true;
-  if (ensaldo) $('#ensaldo-fecha', f).textContent = fCorta(fechas.sort()[0]);
+  if (incluidas.length && f.dataset.nuevo && !chk.dataset.touched) chk.checked = true;
+  $('#ensaldo-txt', f).textContent = incluidas.length
+    ? `Es anterior al saldo que pusiste en ${incluidas.map((c) => `${c.nombre} (${fCorta(new Date(c.saldoTs))})`).join(' y ')}.`
+    : 'Lo marcaste como incluido en tu saldo.';
   const esCredito = tipo === 'gasto' && resolveCuenta(selCu)?.tipo === 'credito';
-  const show = { cargo, destino: tipo === 'pago', categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
+  const show = { cargo, destino: esInterno(tipo), categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
   $$('[data-show]', f).forEach((el) => { el.hidden = !show[el.dataset.show]; });
   if (show.cuotas2) {
     const modo = f.elements.cuotaModo.value;
@@ -1567,11 +1696,12 @@ function syncMovForm(f) {
       ? `<div><span>Cuota al mes</span><b>${money(cuota, moneda)}</b></div><div><span>Total a pagar</span><b>${money(cuota * n, moneda)}</b></div><div><span>Intereses</span><b class="${cuota * n - P > 0.5 ? 'txt-bad' : ''}">${money(Math.max(0, cuota * n - P), moneda)}</b></div>`
       : '<small class="muted">Completa el monto, el número de cuotas y la tasa o la cuota.</small>';
   }
-  $('#lbl-cuenta', f).textContent = tipo === 'gasto' ? 'Pagado con' : tipo === 'ingreso' ? 'Entra a' : 'Pagas desde';
+  $('#lbl-cuenta', f).textContent = { gasto: 'Pagado con', ingreso: 'Entra a', pago: 'Pagas desde', transferencia: 'Sale de' }[tipo];
+  $('#lbl-destino', f).textContent = tipo === 'transferencia' ? 'Entra a' : 'Tarjeta que pagas';
   const cu = getCuenta(selCu);
   $('#hint-cuenta', f).textContent = cu && cu.tipo === 'billetera' && !cu.asociadaA ? `${cu.nombre} aún no está vinculada a una cuenta: el gasto se registra, pero no descuenta saldo. Vincúlala en Ajustes.` : '';
   const monto = num(f.elements.monto.value);
-  const lbl = { gasto: 'gasto', ingreso: 'ingreso', pago: 'pago' }[tipo];
+  const lbl = { gasto: 'gasto', ingreso: 'ingreso', pago: 'pago', transferencia: 'transferencia' }[tipo];
   $('#btn-guardar', f).textContent = monto ? `Guardar ${lbl} · ${money(monto, moneda)}` : `Guardar ${lbl}`;
 }
 function aplicarDictado(f) {
@@ -1607,13 +1737,15 @@ function guardarMov(f) {
   const m = {
     id: E.id.value || uid(), tipo, monto: round2(monto), moneda: E.moneda.value === 'USD' ? 'USD' : 'PEN', montoCargo: null,
     descripcion: E.descripcion.value.trim(), cuentaId: E.cuentaId.value || null,
-    destinoId: tipo === 'pago' ? E.destinoId.value || null : null,
+    destinoId: esInterno(tipo) ? E.destinoId.value || null : null,
     categoriaId: tipo === 'gasto' ? E.categoriaId.value || null : null,
     fecha: E.fecha.value || hoyISO(), empresa: tipo === 'gasto' && E.empresa.checked, nota: E.nota.value.trim(),
   };
   const mc = num(E.montoCargo.value);
   if (mc && !E.montoCargo.closest('[data-show]').hidden) m.montoCargo = round2(mc);
   m.yaEnSaldo = !E.yaEnSaldo.closest('[data-show]').hidden && E.yaEnSaldo.checked;
+  const incluidas = m.yaEnSaldo ? cuentasQueYaLoIncluyen(tipo, m.cuentaId, m.destinoId, m.fecha) : [];
+  m.yaEnSaldoIds = incluidas.length ? incluidas.map((c) => c.id) : null;
   m.cuotas = null; m.cuotaMonto = null; m.tea = null; m.cuotaModo = null;
   if (!E.cuotas.closest('[data-show]').hidden) {
     const nc = parseInt(E.cuotas.value, 10);
@@ -1637,6 +1769,10 @@ function guardarMov(f) {
     m.fijoId = nf.id;
   }
   if (tipo === 'pago' && !m.destinoId) { toast('Elige la tarjeta que pagas'); return; }
+  if (tipo === 'transferencia') {
+    if (!m.cuentaId || !m.destinoId) { toast(m.cuentaId ? 'Elige a qué cuenta entra' : 'Elige de qué cuenta sale'); return; }
+    if ((resolveCuenta(m.cuentaId) || {}).id === m.destinoId) { toast('Elige dos cuentas distintas'); return; }
+  }
   const prev = S.movimientos.find((x) => x.id === m.id);
   const antesH = estadoHabitos();
   if (prev) Object.assign(prev, m);
@@ -1645,7 +1781,7 @@ function guardarMov(f) {
   closeSheet(true);
   render();
   if (prev) toast('Cambios guardados');
-  else if (!celebrarHabitos(antesH)) celebrar(`${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}`, m.empresa ? 'Guardado en la lista de empresa' : { gasto: 'Gasto guardado', ingreso: 'Ingreso guardado', pago: 'Pago registrado' }[m.tipo]);
+  else if (!celebrarHabitos(antesH)) celebrar(`${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}`, m.empresa ? 'Guardado en la lista de empresa' : { gasto: 'Gasto guardado', ingreso: 'Ingreso guardado', pago: 'Pago registrado', transferencia: `${nombreCuenta(m.cuentaId)} → ${nombreCuenta(m.destinoId)}` }[m.tipo]);
 }
 
 /* ----- Cuenta / tarjeta ----- */
@@ -1672,6 +1808,7 @@ function sheetCuenta(c) {
         <small>Si dos tarjetas comparten la línea de crédito (como tus Diners), elige con cuál. Cada una sigue con su propia deuda; solo el límite es común.</small></label>`}</div>
     <div data-tipo="credito,debito,efectivo"><label class="field"><span data-lbl-saldo>${c.tipo === 'credito' ? 'Deuda total actual' : 'Saldo actual'}</span><input name="saldo" inputmode="decimal" placeholder="Sin cargar" value="${actual ?? ''}">
       <small>Lo que escribas queda como punto de partida. Lo que registres después se suma o resta solo.</small></label></div>
+    <div data-tipo="debito,efectivo"><label class="switch"><input type="checkbox" name="ahorro" ${esAhorro(c) ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Es una cuenta de ahorro</b><small>No la cuento como dinero disponible para pagar tarjetas.${S.planes.some((p) => p.modo === 'cuenta' && p.cuentaId === c.id) ? ' Mide una de tus metas, así que siempre es ahorro.' : ''}</small></span></label></div>
     <div data-tipo="credito" class="form">
       <div class="grid2">
         <label class="field" data-limite-propio><span>Límite${hijas.length ? ' (compartido)' : ''}</span><input name="limite" inputmode="decimal" value="${c.limite ?? ''}"></label>
@@ -1683,7 +1820,7 @@ function sheetCuenta(c) {
       <label class="switch"><input type="checkbox" name="compraPEN" ${c.compraPEN ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compro en soles, me cargan en dólares</b><small>Como en Diners: podrás guardar los dos montos.</small></span></label>
       <div class="form-section">Estado de cuenta ${e && e.proximoPago ? `· pago del ${fCorta(e.proximoPago)}` : ''}</div>
       <div class="grid2">
-        <label class="field"><span>Monto a pagar</span><input name="ecMonto" inputmode="decimal" placeholder="Opcional" value="${ecVig ? c.ec.monto : ''}"></label>
+        <label class="field"><span>Monto a pagar</span><input name="ecMonto" inputmode="decimal" placeholder="Opcional" value="${ecVig && c.ec.monto != null ? c.ec.monto : ''}"></label>
         <label class="field"><span>Pago mínimo</span><input name="ecMinimo" inputmode="decimal" placeholder="Opcional" value="${ecVig && c.ec.minimo != null ? c.ec.minimo : ''}"></label>
       </div>
       <small class="hint">Si lo dejas vacío, la app estima el monto con los consumos que registras.</small>
@@ -1735,6 +1872,7 @@ function guardarCuenta(f) {
     c.diaPago = dia(E.diaPago.value);
     c.compraPEN = E.compraPEN.checked;
   }
+  c.ahorro = (c.tipo === 'debito' || c.tipo === 'efectivo') && E.ahorro.checked;
   if (c.tipo === 'billetera') { c.asociadaA = E.asociadaA.value || null; c.asociadaTexto = E.asociadaTexto.value.trim(); c.saldo = null; c.saldoTs = null; }
   else {
     const s = num(E.saldo.value);
@@ -1756,13 +1894,12 @@ function guardarCuenta(f) {
     }
   }
   if (c.tipo === 'credito') {
-    const ecM = num(E.ecMonto.value);
-    if (ecM != null) {
-      c.ec = null;
-      const e = estadoTarjeta(c);
-      c.ec = e.proximoPago ? { monto: round2(ecM), minimo: num(E.ecMinimo.value), pagoFecha: iso(e.proximoPago) } : null;
-      if (!e.proximoPago) toast('Agrega día de corte y de pago para usar el estado de cuenta');
-    } else c.ec = null;
+    const ecM = num(E.ecMonto.value), ecMin = num(E.ecMinimo.value);
+    const prox = estadoTarjeta(c).proximoPago;
+    if (ecM != null || ecMin != null) {
+      if (prox) ponerEC(c, { monto: ecM != null ? round2(ecM) : null, minimo: ecMin != null ? round2(ecMin) : null, pagoFecha: iso(prox) });
+      else avisoCuenta = 'Agrega día de corte y de pago para usar el estado de cuenta';
+    } else if (c.ec && prox && c.ec.pagoFecha === iso(prox)) c.ec = null; // lo borraste; el de un mes anterior se conserva
   }
   if (nueva) S.cuentas.push(c);
   save(); closeSheet(true); render(); toast(avisoCuenta || 'Cuenta guardada'); avisoCuenta = '';
@@ -1807,6 +1944,7 @@ function sheetPlan(p) {
       <select name="modo"><option value="manual" ${p.modo === 'manual' ? 'selected' : ''}>Con mis aportes manuales</option><option value="neto" ${p.modo === 'neto' ? 'selected' : ''}>Con mi saldo de ahorro neto</option><option value="cuenta" ${p.modo === 'cuenta' ? 'selected' : ''}>Con el saldo de una cuenta</option></select></div>
     <label class="field" data-modo="cuenta"><span>¿Qué cuenta?</span><select name="cuentaId"><option value="">Elige la cuenta</option>${S.cuentas.filter((c) => c.activa && (c.tipo === 'debito' || c.tipo === 'efectivo')).map((c) => `<option value="${c.id}" ${p.cuentaId === c.id ? 'selected' : ''}>${esc(c.nombre)}${c.ultimos4 ? ` •${esc(c.ultimos4)}` : ''}</option>`).join('')}</select><small>Lo que depositas ahí es ahorro, no gasto. La meta avanza sola con el saldo de esa cuenta.</small></label>
     <label class="field" data-modo="manual"><span>Ya ahorrado (S/)</span><input name="ahorrado" inputmode="decimal" value="${p.ahorrado ?? 0}"></label>
+    <label class="field"><span>¿Cuánto de tu ahorro va aquí al mes? (S/, opcional)</span><input name="aporte" inputmode="decimal" placeholder="Reparto automático" value="${p.aporte ?? ''}"><small>Si lo dejas vacío, reparto tu ahorro mensual en partes iguales entre tus metas pendientes.</small></label>
     <label class="field"><span>Fecha objetivo (opcional)</span><input type="date" name="fechaObjetivo" min="${hoyISO()}" value="${esc(p.fechaObjetivo || '')}"></label>
     <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Guardar plan</button>${nuevo ? '' : `<button type="button" class="btn btn-danger" data-action="borrar-plan" data-id="${p.id}">Borrar plan</button>`}</div></form>`,
   (root) => {
@@ -1822,7 +1960,7 @@ function guardarPlan(f) {
   if (!nombre) { toast('Escribe un nombre'); return; }
   if (!meta || meta <= 0) { toast('Escribe la meta'); return; }
   if (E.modo.value === 'cuenta' && !E.cuentaId.value) { toast('Elige la cuenta'); return; }
-  const datos = { cuentaId: E.modo.value === 'cuenta' ? E.cuentaId.value : null, nombre, motivo: E.motivo.value.trim(), icono: E.icono.value, meta: round2(meta), modo: E.modo.value, ahorrado: round2(num(E.ahorrado.value) || 0), fechaObjetivo: E.fechaObjetivo.value || null };
+  const datos = { cuentaId: E.modo.value === 'cuenta' ? E.cuentaId.value : null, nombre, motivo: E.motivo.value.trim(), icono: E.icono.value, meta: round2(meta), modo: E.modo.value, ahorrado: round2(num(E.ahorrado.value) || 0), aporte: num(E.aporte.value) != null ? Math.max(0, round2(num(E.aporte.value))) : null, fechaObjetivo: E.fechaObjetivo.value || null };
   const p = getPlan(E.id.value);
   const antes = p ? metaCumplida(p) : false;
   if (p) Object.assign(p, datos); else S.planes.push(planBase(datos));
@@ -1911,7 +2049,7 @@ function sheetSiri() {
 function sheetParam() {
   const a = S.ajustes;
   openSheet(`<form data-form="param" class="form" novalidate>${head('Parámetros')}
-    <label class="field"><span>Tipo de cambio (S/ por US$ 1)</span><input name="tc" inputmode="decimal" placeholder="Ej: el de tu banco hoy" value="${a.tc ?? ''}"><small>Lo escribes tú. Se usa para sumar lo que está en dólares (estimado).</small></label>
+    <label class="field"><span>Tipo de cambio (S/ por US$ 1)</span><input name="tc" inputmode="decimal" placeholder="Ej: el de tu banco hoy" value="${a.tc ?? ''}"><small>Lo escribes tú. Se usa para sumar lo que está en dólares (estimado). Si lo cambias, lo que ya registraste conserva el tipo de cambio anterior.</small></label>
     <label class="field"><span>Ahorro mensual (S/)</span><input name="ahorroMensual" inputmode="decimal" value="${a.ahorroMensual ?? ''}"></label>
     <label class="field"><span>Presupuesto de gasto mensual (S/, opcional)</span><input name="presupuesto" inputmode="decimal" value="${a.presupuesto ?? ''}"></label>
     <label class="field"><span>Gasto hormiga: hasta (S/)</span><input name="umbralHormiga" inputmode="decimal" value="${a.umbralHormiga ?? 20}"><small>Los gastos de este monto o menos se cuentan como “hormiga”.</small></label>
@@ -1921,7 +2059,7 @@ function guardarParam(f) {
   const E = f.elements;
   const tc = num(E.tc.value);
   if (tc != null && (tc < 1 || tc > 20)) { toast('Revisa el tipo de cambio'); return; }
-  S.ajustes.tc = tc;
+  cambiarTC(tc);
   S.ajustes.ahorroMensual = num(E.ahorroMensual.value);
   S.ajustes.presupuesto = num(E.presupuesto.value);
   S.ajustes.umbralHormiga = num(E.umbralHormiga.value) || 20;
@@ -1931,7 +2069,7 @@ function guardarParam(f) {
 /* ---------------- Respaldo ---------------- */
 function csvMovs() {
   const q = (v) => { const s = v == null ? '' : String(v); return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const cols = ['fecha', 'tipo', 'descripcion', 'monto', 'moneda', 'monto_cargo_usd', 'cuenta', 'tarjeta_pagada', 'categoria', 'nivel', 'pagado_por_empresa', 'nota'];
+  const cols = ['fecha', 'tipo', 'descripcion', 'monto', 'moneda', 'monto_cargo_usd', 'cuenta', 'cuenta_destino', 'categoria', 'nivel', 'pagado_por_empresa', 'nota'];
   const rows = [...S.movimientos].sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map((m) => {
     const cat = getCat(m.categoriaId);
     return [m.fecha, m.tipo, m.descripcion, m.monto.toFixed(2), m.moneda, m.montoCargo != null ? m.montoCargo.toFixed(2) : '', nombreCuenta(m.cuentaId) || 'Por confirmar', nombreCuenta(m.destinoId) || '', m.tipo === 'gasto' ? (cat ? cat.nombre : 'Por confirmar') : '', cat ? NIVELES[cat.nivel].nombre : '', m.empresa ? 'si' : 'no', m.nota].map(q).join(',');
@@ -2035,7 +2173,7 @@ function sheetAgregar(data) {
   const nombreDe = (id) => nombreCuenta(id) || nuevas.get(id) || null;
   porAgregar = (data.movimientos || []).map((x) => {
     const m = {
-      tipo: ['gasto', 'ingreso', 'pago'].includes(x.tipo) ? x.tipo : 'gasto',
+      tipo: ['gasto', 'ingreso', 'pago', 'transferencia'].includes(x.tipo) ? x.tipo : 'gasto',
       monto: round2(num(x.monto) || 0), moneda: x.moneda === 'USD' ? 'USD' : 'PEN',
       montoCargo: num(x.montoCargo) != null ? round2(num(x.montoCargo)) : null,
       descripcion: String(x.descripcion || '').trim().slice(0, 120),
@@ -2062,7 +2200,7 @@ function sheetAgregar(data) {
   const filas = porAgregar.map((m, i) => `<label class="row">
       <input type="checkbox" name="sel" value="${i}" ${m.dup ? '' : 'checked'} style="width:22px;height:22px;accent-color:#2f6bff;flex:none">
       <div class="row-main"><div class="row-title">${esc(m.descripcion || '(sin descripción)')}</div>
-        <div class="row-sub">${fCorta(m.fecha)} · ${m.tipo === 'pago' ? `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} → ${esc(nombreDe(m.destinoId) || 'tarjeta por confirmar')}` : `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(m.categoriaId)?.nombre || 'Por confirmar')}`}</div>
+        <div class="row-sub">${fCorta(m.fecha)} · ${esInterno(m.tipo) ? `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} → ${esc(nombreDe(m.destinoId) || (m.tipo === 'pago' ? 'tarjeta por confirmar' : 'cuenta por confirmar'))}` : `${esc(nombreDe(m.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(m.categoriaId)?.nombre || 'Por confirmar')}`}</div>
         ${m.dup ? `<div class="tags"><span class="badge badge-warn">Ya lo tienes registrado</span>${m.completa ? '<span class="badge badge-blue">Se completa la cuenta o categoría</span>' : ''}</div>` : ''}</div>
       <div class="row-end">${m.tipo === 'ingreso' ? '+' : ''}${money(m.monto, m.moneda)}${m.montoCargo != null ? `<small>cargo ${money(m.montoCargo, 'USD')}</small>` : ''}</div></label>`).join('');
   openSheet(`<form data-form="agregar" class="form" novalidate>${head(cuentasPorAgregar.length ? 'Agregar a tu app' : 'Agregar movimientos')}
@@ -2085,7 +2223,9 @@ function guardarAgregar(f) {
   for (const k of selC) {
     let c = getCuenta(k.id);
     if (!c) { c = cuentaBase({ id: k.id, ...k.base, custom: true }); S.cuentas.push(c); }
-    Object.assign(c, k.vals);
+    const { ec, ...vals } = k.vals;
+    Object.assign(c, vals);
+    if (ec) ponerEC(c, ec);
     if ('saldo' in k.vals) c.saldoTs = tsSaldo;
   }
   const okId = (id) => (getCuenta(id) ? id : null); // si desmarcaste una cuenta nueva, queda por confirmar
@@ -2181,6 +2321,7 @@ document.addEventListener('click', (e) => {
       const sel = f.elements.cuentaId.value;
       f.elements.cuentaId.innerHTML = opcionesCuenta(sel, el.dataset.v);
       if (![...f.elements.cuentaId.options].some((o) => o.value === sel)) f.elements.cuentaId.value = '';
+      f.elements.destinoId.innerHTML = opcionesDestino(f.elements.destinoId.value, el.dataset.v);
       syncMovForm(f); break;
     }
     case 'mov-moneda': { const f = el.closest('form'); f.elements.moneda.value = el.dataset.v; f.elements.moneda.dataset.touched = '1'; syncMovForm(f); break; }
@@ -2188,6 +2329,20 @@ document.addEventListener('click', (e) => {
       if (confirm('¿Borrar este movimiento? No se puede deshacer.')) { S.movimientos = S.movimientos.filter((m) => m.id !== id); save(); closeSheet(true); render(); toast('Movimiento borrado'); }
       break;
     case 'edit-cuenta': sheetCuenta(getCuenta(id)); break;
+    case 'registrar-pago': {
+      const e = estadoTarjeta(getCuenta(id));
+      sheetMov(null, 'pago', { monto: e.vencido ? e.vencido.monto : e.aPagar, moneda: e.moneda, destinoId: id, descripcion: `Pago ${e.c.nombre}` });
+      break;
+    }
+    case 'ya-pague': {
+      const c = getCuenta(id), e = estadoTarjeta(c);
+      if (!e.vencido) break;
+      c.pagadoHasta = iso(e.vencido.fecha);
+      save(); render(); toast(`Listo. Revisa que la deuda de ${c.nombre} esté al día`);
+      break;
+    }
+    case 'vincular': { const b = getCuenta(id); b.asociadaA = el.dataset.cuenta; save(); render(); toast(`${b.nombre} ahora sale de ${nombreCuenta(b.asociadaA)} ✓`); break; }
+    case 'transferir-plan': { const p = getPlan(id); if (p) sheetMov(null, 'transferencia', { destinoId: p.cuentaId }); break; }
     case 'nueva-cuenta': sheetCuenta(null); break;
     case 'borrar-cuenta': {
       const usados = S.movimientos.some((m) => m.cuentaId === id || m.destinoId === id);
@@ -2421,9 +2576,12 @@ function saludFinanciera() {
     f.push({ nombre: 'Ahorro del mes', pts, max: 15, txt: ah >= 0 ? `Ahorras el ${pct(ah)} de lo que ganas. Meta: 20 % o más.` : `Gastaste ${pct(-ah)} más de lo que ganaste.` });
   }
   // 5) Pagos al día (gastos fijos registrados a tiempo)
-  if (S.fijos.some((x) => x.activo)) {
-    const venc = fijosMes().lst.filter((x) => x.vencido).length;
-    f.push({ nombre: 'Pagos al día', pts: venc === 0 ? 15 : venc === 1 ? 8 : 0, max: 15, txt: venc ? `Tienes ${plural(venc, 'gasto fijo vencido', 'gastos fijos vencidos')} sin registrar.` : 'Tus gastos fijos están al día.' });
+  const tVenc = tarjetas().filter((c) => estadoTarjeta(c).vencido).length;
+  if (tVenc || S.fijos.some((x) => x.activo)) {
+    const fVenc = fijosMes().lst.filter((x) => x.vencido).length;
+    const venc = tVenc + fVenc;
+    const det = [tVenc ? plural(tVenc, 'tarjeta vencida', 'tarjetas vencidas') : '', fVenc ? plural(fVenc, 'gasto fijo vencido', 'gastos fijos vencidos') : ''].filter(Boolean).join(' y ');
+    f.push({ nombre: 'Pagos al día', pts: tVenc || venc > 1 ? 0 : venc === 1 ? 8 : 15, max: 15, txt: venc ? `Tienes ${det} sin registrar el pago.` : 'Tus gastos fijos están al día.' });
   }
   // 6) Constancia: días con registro en las últimas 2 semanas
   const act = diasActivos();
@@ -2471,7 +2629,7 @@ function datosSemana(ini, fin) {
   const cats = new Map(), dias = new Map();
   for (const pt of partes(pa, b, (m) => m.tipo === 'gasto' && !m.empresa && cuentaDemo(m))) {
     const m = pt.m;
-    const v = toPEN({ monto: pt.monto, moneda: m.moneda });
+    const v = toPEN({ monto: pt.monto, moneda: m.moneda, tc: m.tc });
     if (v == null) continue;
     if (pt.fecha >= pa && pt.fecha <= pb) previa += v;
     if (pt.fecha < a || pt.fecha > b) continue;
