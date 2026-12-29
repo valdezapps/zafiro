@@ -825,3 +825,5 @@ form[data-form="agregar"] .row-sub { white-space: normal; }
 .rapida.on .r-ico { color: #18203a; }
 .rapida.on .mini i { background: rgba(255, 255, 255, 0.6); }
 .rapida.on::after { content: ''; position: absolute; right: 13px; top: 12px; width: 6px; height: 12px; border: solid #18203a; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); pointer-events: none; }
+.ya-pagado { white-space: normal; overflow: visible; text-overflow: clip; }
+.ya-pagado span { display: inline-block; white-space: nowrap; }

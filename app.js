@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -508,7 +508,8 @@ function estadoTarjeta(c) {
   else e.fuente = act.monto != null ? `Estimado con tus consumos del ${fCorta(addDays(cy.corteAnt, 1))} al ${fCorta(cy.corte)}` : 'Sin consumos registrados en ese periodo';
   e.pagado = round2(pagado + (act.exacto && !enCurso ? 0 : sobra));
   if (act.monto != null || arrastre > 0) {
-    e.aPagar = Math.max(0, round2((act.monto || 0) + arrastre - e.pagado));
+    e.total = round2((act.monto || 0) + arrastre);
+    e.aPagar = Math.max(0, round2(e.total - e.pagado));
     if (deuda != null) e.aPagar = Math.min(e.aPagar, Math.max(0, round2(deuda - (e.vencido ? e.vencido.monto : 0))));
   }
   return e;
@@ -982,11 +983,16 @@ function vInicio() {
     ...(inicial ? [inicial] : [pagosResumenHTML(p), tarjetasResumenHTML(), gastoMesHTML(resumenMes(hoyMk())), rachaHTML(), consejosHTML(1)]),
   ].join('');
 }
+// Explica por qué falta menos que el monto del estado de cuenta: ya se restaron pagos registrados
+function yaPagadoHTML(e) {
+  if (!(e.pagado > 0) || !(e.aPagar > 0) || e.aPagar !== round2(e.total - e.pagado)) return '';
+  return `<div class="row-sub ya-pagado">Ya pagaste <span>${money(e.pagado, e.moneda)}</span> <span>de ${money(e.total, e.moneda)}${e.estimado ? ' aprox.' : ''}</span></div>`;
+}
 function pagosResumenHTML(p) {
   const c = calcPagos(p);
   const fm = fijosMes();
   const items = [
-    ...c.items.filter((e) => e.aPagar !== 0).map((e) => ({ fecha: e.proximoPago, nombre: e.c.nombre, sub: '', monto: e.aPagar == null ? '<span class="muted">Sin monto</span>' : money(e.aPagar, e.moneda), action: 'edit-cuenta', id: e.c.id, c: e.c })),
+    ...c.items.filter((e) => e.aPagar !== 0).map((e) => ({ fecha: e.proximoPago, nombre: e.c.nombre, sub: '', monto: e.aPagar == null ? '<span class="muted">Sin monto</span>' : money(e.aPagar, e.moneda), action: 'edit-cuenta', id: e.c.id, c: e.c, extra: yaPagadoHTML(e) })),
     ...fm.lst.filter((x) => !x.pago).map((x) => ({ fecha: x.fecha, nombre: x.f.descripcion || 'Gasto fijo', sub: 'Gasto fijo · ', monto: money(x.f.monto, x.f.moneda), action: 'registrar-fijo', id: x.f.id, c: getCuenta(x.f.cuentaId) })),
   ].sort((a, b) => a.fecha - b.fecha);
   if (!items.length && !c.items.length && !fm.lst.length && !c.vencidos.length) return '';
@@ -995,7 +1001,7 @@ function pagosResumenHTML(p) {
     const d = diasEntre(t, x.fecha);
     return `<button class="pago" data-action="${x.action}" data-id="${x.id}">
       <div class="fecha-pill"${x.c ? ` style="--tono:${pastel(x.c)}"` : ''}><b>${x.fecha.getDate()}</b><span>${MESES_C[x.fecha.getMonth()]}</span></div>
-      <div class="row-main"><div class="row-title">${esc(x.nombre)}</div><div class="row-sub">${x.sub}${d < 0 ? `<span class="txt-bad">venció hace ${plural(-d, 'día', 'días')}</span>` : `<span${d <= 5 ? ' class="pronto"' : ''}>${x.sub ? enDias(x.fecha) : cap(enDias(x.fecha))}</span>`}</div></div>
+      <div class="row-main"><div class="row-title">${esc(x.nombre)}</div><div class="row-sub">${x.sub}${d < 0 ? `<span class="txt-bad">venció hace ${plural(-d, 'día', 'días')}</span>` : `<span${d <= 5 ? ' class="pronto"' : ''}>${x.sub ? enDias(x.fecha) : cap(enDias(x.fecha))}</span>`}</div>${x.extra || ''}</div>
       <div class="row-end">${x.monto}</div></button>`;
   }).join('');
   const veredicto = !c.items.length && !c.vencidos.length || c.falta == null ? ''
@@ -1274,7 +1280,7 @@ function pagosHTML(p) {
     const monto = e.aPagar == null ? '<span class="muted">Sin monto</span>' : e.aPagar === 0 ? '<span class="badge badge-ok">Pagado</span>' : money(e.aPagar, e.moneda);
     return `<button class="pago" data-action="edit-cuenta" data-id="${e.c.id}">
       <div class="fecha-pill" style="--tono:${pastel(e.c)}"><b>${e.proximoPago.getDate()}</b><span>${MESES_C[e.proximoPago.getMonth()]}</span></div>
-      <div class="row-main"><div class="row-title">${esc(e.c.nombre)}</div><div class="row-sub"><span${d <= 5 ? ' class="pronto"' : ''}>${cap(enDias(e.proximoPago))}</span>${e.minimo ? ` · mínimo ${money(e.minimo, e.moneda)}` : ''}${e.estimado ? ' · estimado' : ''}</div></div>
+      <div class="row-main"><div class="row-title">${esc(e.c.nombre)}</div><div class="row-sub"><span${d <= 5 ? ' class="pronto"' : ''}>${cap(enDias(e.proximoPago))}</span>${e.minimo ? ` · mínimo ${money(e.minimo, e.moneda)}` : ''}${e.estimado ? ' · estimado' : ''}</div>${yaPagadoHTML(e)}</div>
       <div class="row-end">${monto}</div></button>`;
   }).join('');
   const veredicto = falta == null ? '' : falta > 0
