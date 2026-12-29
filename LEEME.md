@@ -41,7 +41,13 @@ En **Ajustes** (botón de arriba a la derecha):
 - Diners: si compras en soles y te cargan en dólares, anota también el monto en US$.
 - **Pasar dinero entre tus cuentas** (por ejemplo, a tu ahorro de vivienda): toca **+ Gasto → Transferir**, o **Planes → Pasar dinero a esta cuenta**. No cuenta como gasto ni como ingreso.
 - **ISD de tus tarjetas de Ecuador:** en **Análisis** ves cuánto llevas del monto anual sin impuesto (US$ 5,188.26 para 2025–2027, sumando todas tus tarjetas) y cuánto pagarías si lo pasas. Tócalo para ver el detalle y sumar lo que compraste antes de usar la app.
-- **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
+- **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Revisar** y luego **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
+
+### Dónde está cada cosa
+
+- **Inicio:** lo que puedes usar, tu ahorro aparte, tus deudas, los próximos pagos y un resumen de tarjetas y del mes. Toca cada tarjeta para ver el detalle.
+- **Análisis:** categorías, presupuestos, gastos hormiga, ISD, salud financiera y tu constancia.
+- **Planes:** metas, proyección y todos los consejos.
 
 ## 4. Respaldo (hazlo cada semana)
 
