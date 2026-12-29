@@ -447,7 +447,7 @@ svg { display: block; flex: none; }
 
 /* ---------- Hoja inferior ---------- */
 .sheet { position: fixed; inset: 0; z-index: 50; }
-.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fade 0.2s ease; }
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: fade 0.2s ease; }
 .sheet-panel {
   position: absolute; left: 0; right: 0; bottom: 0; max-height: 94vh; max-height: 94dvh; overflow-y: auto; overscroll-behavior: contain;
   background: linear-gradient(180deg, var(--sheet-top), #070b16 40%);
@@ -461,6 +461,28 @@ svg { display: block; flex: none; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .sheet-head h2 { margin: 0; font-size: 21px; letter-spacing: -0.01em; }
 .sheet-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.sheet.con-teclado { bottom: auto; }
+.sheet.con-teclado .sheet-panel { max-height: 100%; --safe-b: 0px; }
+/* Guardar siempre a la vista al registrar un movimiento */
+.guardar-fijo {
+  position: sticky; bottom: calc(-1 * (var(--safe-b) + 22px)); z-index: 2;
+  margin: 0 -18px calc(-1 * (var(--safe-b) + 22px)); padding: 12px 18px calc(var(--safe-b) + 14px);
+  background: #070b16; border-top: 1px solid var(--line-2);
+}
+.sheet-panel:has(.guardar-fijo) { scroll-padding-bottom: 120px; }
+.con-teclado .guardar-fijo { padding: 8px 18px; }
+.con-teclado .guardar-fijo .btn-xl { min-height: 50px; }
+/* Botones de Yape, Plin y tarjetas */
+.rapidas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rapida {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 6px; min-height: 66px; padding: 9px 10px; text-align: left;
+  border-radius: 14px; border: 1px solid var(--line-2); background: linear-gradient(150deg, var(--card-a, #1c2a48), var(--card-b, #0b1326));
+}
+.rapida .r-ico { display: flex; color: var(--text-2); }
+.rapida .r-ico svg { width: 18px; height: 18px; }
+.rapida .r-nom { width: 100%; font-size: 13.5px; font-weight: 640; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rapida.on { border-color: #fff; box-shadow: 0 0 0 2px var(--blue-2); }
+.rapida.on .r-ico { color: #fff; }
 @keyframes up { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 

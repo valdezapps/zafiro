@@ -33,6 +33,7 @@ En **Ajustes** (botón de arriba a la derecha):
 ## 3. Registrar un gasto
 
 - Toca **+ Gasto** (botón azul grande).
+- **Rápido:** escribe el monto, toca el botón de **Yape, Plin o tu tarjeta** y luego **Guardar**, que siempre está a la vista. Después de Yape y Plin salen las que más usas; las demás están en la lista de abajo.
 - En el campo de dictado toca el **micrófono del teclado** y di, por ejemplo: *«almuerzo 12 soles Yape»*.
 - La app llena monto, cuenta y descripción. **Revisa y corrige** antes de tocar **Guardar**: nada se guarda sin que lo confirmes.
 - Si falta la cuenta o la categoría, queda como **«Por confirmar»**.

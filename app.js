@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1550,6 +1550,19 @@ const VIEWS = { inicio: vInicio, movimientos: vMovimientos, analisis: vAnalisis,
 
 /* ---------------- Hoja inferior ---------------- */
 let sheetDirty = false;
+// En iPhone el teclado tapa la parte de abajo: la hoja se ajusta al espacio visible para que Guardar no quede escondido
+function ajustarHoja() {
+  const vv = window.visualViewport, sh = $('#sheet');
+  if (!vv || !sh) return;
+  const teclado = !sh.hidden && vv.scale < 1.05 && document.documentElement.clientHeight - vv.height > 120;
+  const cambio = teclado !== sh.classList.contains('con-teclado');
+  sh.classList.toggle('con-teclado', teclado);
+  sh.style.top = teclado ? `${vv.offsetTop}px` : '';
+  sh.style.height = teclado ? `${vv.height}px` : '';
+  const a = document.activeElement;
+  if (teclado && cambio && a && sh.contains(a)) a.scrollIntoView({ block: 'center' });
+}
+if (window.visualViewport) ['resize', 'scroll'].forEach((ev) => window.visualViewport.addEventListener(ev, ajustarHoja));
 function openSheet(html, onMount) {
   $('#sheet-body').innerHTML = html;
   $('#sheet').hidden = false;
@@ -1564,6 +1577,7 @@ function closeSheet(force = false) {
   $('#sheet-body').innerHTML = '';
   document.body.classList.remove('locked');
   sheetDirty = false;
+  ajustarHoja();
 }
 const head = (t) => `<div class="sheet-head"><h2>${t}</h2><button type="button" class="icon-btn" data-action="close-sheet" aria-label="Cerrar">${ICON.x}</button></div>`;
 
@@ -1579,6 +1593,21 @@ function opcionesCuenta(sel, tipo) {
   h += `<optgroup label="Cuentas, billeteras y efectivo">${liq.map(op).join('')}</optgroup>`;
   return h;
 }
+// Botones para elegir cuenta con un toque: en un gasto, Yape y Plin primero y luego lo que más usas (últimos 90 días)
+const MAX_RAPIDAS = 6;
+function cuentasRapidas(tipo) {
+  const desde = iso(new Date(Date.now() - 90 * 864e5));
+  const usos = {};
+  for (const m of S.movimientos) if (m.tipo === tipo && m.cuentaId && m.fecha >= desde) usos[m.cuentaId] = (usos[m.cuentaId] || 0) + 1;
+  const masUsadas = (l) => l.slice().sort((a, b) => (usos[b.id] || 0) - (usos[a.id] || 0));
+  const act = S.cuentas.filter((c) => c.activa);
+  const bill = act.filter((c) => c.tipo === 'billetera');
+  const cred = act.filter((c) => c.tipo === 'credito');
+  const liq = act.filter((c) => c.tipo !== 'credito' && c.tipo !== 'billetera');
+  const orden = tipo === 'gasto' ? [...masUsadas(bill), ...masUsadas([...cred, ...liq])] : masUsadas([...liq, ...bill]);
+  return orden.slice(0, MAX_RAPIDAS);
+}
+const rapidasHTML = (tipo) => cuentasRapidas(tipo).map((c) => `<button type="button" class="rapida" style="${estiloTarjeta(c)}" data-action="mov-cuenta" data-id="${c.id}" aria-pressed="false"><span class="r-ico">${c.tipo === 'credito' ? ICON.card : c.tipo === 'billetera' ? ICON.phone : c.tipo === 'efectivo' ? ICON.cash : ICON.bank}</span><span class="r-nom">${esc(c.nombre.replace(/^Tarjeta /, ''))}</span></button>`).join('');
 function opcionesDestino(sel, tipo) {
   if (tipo === 'transferencia') return `<option value="">Elige la cuenta</option>` + S.cuentas.filter((c) => (c.tipo === 'debito' || c.tipo === 'efectivo') && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
   return `<option value="">Elige la tarjeta</option>` + S.cuentas.filter((c) => c.tipo === 'credito' && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
@@ -1611,6 +1640,9 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     <div class="monto-box"><span class="monto-cur" id="monto-cur">${sym(m.moneda)}</span>
       <input name="monto" class="monto-input" inputmode="decimal" placeholder="0.00" value="${m.monto ?? ''}" aria-label="Monto">
       <div class="seg seg-mini">${['PEN', 'USD'].map((c) => `<button type="button" data-action="mov-moneda" data-v="${c}" class="${m.moneda === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
+    <div class="field"><span id="lbl-cuenta">Pagado con</span>
+      <div class="rapidas" id="rapidas" role="group" aria-labelledby="lbl-cuenta">${rapidasHTML(m.tipo)}</div>
+      <select name="cuentaId" aria-labelledby="lbl-cuenta">${opcionesCuenta(m.cuentaId, m.tipo)}</select><small id="hint-cuenta"></small></div>
     <label class="switch" data-show="cuotas"><input type="checkbox" name="enCuotas" ${m.cuotas > 1 ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compra en cuotas</b><small>Tu deuda sube por el total; cada mes se cobra una cuota.</small></span></label>
     <div class="form cuotas-box" data-show="cuotas2">
       <div class="grid2">
@@ -1624,7 +1656,6 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     <label class="field" data-show="cargo"><span id="lbl-cargo">Monto cargado en dólares (opcional)</span><input name="montoCargo" inputmode="decimal" placeholder="US$ 0.00" value="${m.montoCargo ?? ''}">
       <small id="hint-cargo"></small></label>
     <label class="field"><span>Descripción</span><input name="descripcion" value="${esc(m.descripcion)}" placeholder="¿En qué fue?" autocapitalize="sentences"></label>
-    <label class="field"><span id="lbl-cuenta">Pagado con</span><select name="cuentaId">${opcionesCuenta(m.cuentaId, m.tipo)}</select><small id="hint-cuenta"></small></label>
     <label class="field" data-show="destino"><span id="lbl-destino">Tarjeta que pagas</span><select name="destinoId">${opcionesDestino(m.destinoId, m.tipo)}</select></label>
     <label class="field" data-show="categoria"><span>Categoría</span><select name="categoriaId">${opcionesCategoria(m.categoriaId)}</select></label>
     <label class="field"><span>Fecha</span><input type="date" name="fecha" value="${m.fecha}"></label>
@@ -1632,8 +1663,8 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     <label class="switch" data-show="empresa"><input type="checkbox" name="empresa" ${m.empresa ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Pagado por la empresa</b><small>Va a una lista aparte y no entra en tu ahorro.</small></span></label>
     <label class="field"><span>Nota (opcional)</span><input name="nota" value="${esc(m.nota)}"></label>
     ${edit || fijo ? '' : `<label class="switch" data-show="categoria"><input type="checkbox" name="repetir"><span class="switch-ui"></span><span class="switch-txt"><b>Repetir cada mes (gasto fijo)</b><small>Lo guardo como gasto fijo y cada mes te recuerdo registrarlo.</small></span></label>`}
-    <div class="sheet-actions"><button type="submit" class="btn btn-primary btn-xl" id="btn-guardar">Guardar</button>
-      ${edit ? `<button type="button" class="btn btn-danger" data-action="mov-borrar" data-id="${m.id}">Borrar movimiento</button>` : ''}</div>
+    ${edit ? `<button type="button" class="btn btn-danger" data-action="mov-borrar" data-id="${m.id}">Borrar movimiento</button>` : ''}
+    <div class="guardar-fijo"><button type="submit" class="btn btn-primary btn-xl" id="btn-guardar">Guardar</button></div>
   </form>`;
   openSheet(html, (root) => {
     const f = $('form', root);
@@ -1698,6 +1729,7 @@ function syncMovForm(f) {
   }
   $('#lbl-cuenta', f).textContent = { gasto: 'Pagado con', ingreso: 'Entra a', pago: 'Pagas desde', transferencia: 'Sale de' }[tipo];
   $('#lbl-destino', f).textContent = tipo === 'transferencia' ? 'Entra a' : 'Tarjeta que pagas';
+  $$('.rapida', f).forEach((b) => { const on = b.dataset.id === selCu; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const cu = getCuenta(selCu);
   $('#hint-cuenta', f).textContent = cu && cu.tipo === 'billetera' && !cu.asociadaA ? `${cu.nombre} aún no está vinculada a una cuenta: el gasto se registra, pero no descuenta saldo. Vincúlala en Ajustes.` : '';
   const monto = num(f.elements.monto.value);
@@ -1717,7 +1749,7 @@ function aplicarDictado(f) {
   if (libre(E.empresa)) E.empresa.checked = r.empresa;
   const box = $('#sugerencia', f);
   if (!f.elements.dictado.value.trim()) { box.hidden = true; return; }
-  const cu = getCuenta(r.cuentaId), cat = getCat(r.categoriaId);
+  const cu = getCuenta(E.cuentaId.value), cat = getCat(r.categoriaId);
   const chips = [
     ['Monto', r.monto != null ? money(r.monto, r.moneda || 'PEN') : 'no lo encontré', r.monto != null],
     ['Cuenta', cu ? cu.nombre : r.ambigua ? `¿Cuál ${r.ambigua}?` : 'Por confirmar', !!cu],
@@ -2322,6 +2354,14 @@ document.addEventListener('click', (e) => {
       f.elements.cuentaId.innerHTML = opcionesCuenta(sel, el.dataset.v);
       if (![...f.elements.cuentaId.options].some((o) => o.value === sel)) f.elements.cuentaId.value = '';
       f.elements.destinoId.innerHTML = opcionesDestino(f.elements.destinoId.value, el.dataset.v);
+      $('#rapidas', f).innerHTML = rapidasHTML(el.dataset.v);
+      syncMovForm(f); break;
+    }
+    case 'mov-cuenta': {
+      const f = el.closest('form'), sel = f.elements.cuentaId;
+      sel.value = sel.value === id ? '' : id; // un segundo toque la quita
+      sel.dataset.touched = '1'; sheetDirty = true;
+      if (f.elements.dictado?.value.trim()) aplicarDictado(f); // el resumen del dictado muestra la cuenta elegida
       syncMovForm(f); break;
     }
     case 'mov-moneda': { const f = el.closest('form'); f.elements.moneda.value = el.dataset.v; f.elements.moneda.dataset.touched = '1'; syncMovForm(f); break; }
