@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -104,8 +104,8 @@ const CUENTAS_BASE = [
   { id: 'efectivo', nombre: 'Efectivo', tipo: 'efectivo', moneda: 'PEN' },
 ];
 const ALIAS = {
-  yape: ['yape', 'llape', 'yapee', 'yapeo', 'llapee'],
-  plin: ['plin', 'plim', 'plinee', 'plineo'],
+  yape: ['yape', 'llape', 'yapee', 'yapeo', 'llapee', 'ya pe', 'lla pe', 'iape'],
+  plin: ['plin', 'plim', 'plinee', 'plineo', 'pling', 'clin', 'clean', 'blin', 'plean'],
   bcp: ['bcp', 'b c p', 'be ce pe'],
   'bbva-platinum': ['bbva platinum', 'bbva', 'platinum', 'b b v a', 'continental'],
   cmr: ['cmr falabella', 'cmr', 'falabella', 'c m r'],
@@ -800,6 +800,7 @@ function parseDictado(texto) {
     .replace(/u\.?\s?s\.?\s?\$/gi, ' dólares ')
     .replace(/\$/g, ' dólares ')
     .replace(/s\/\.?/gi, ' soles ')
+    .replace(/\b(\d{1,3}):(\d{2})\b/g, '$1.$2') // «doce cincuenta» a veces sale como hora
     .replace(/(\d)(soles|sol|lucas|d[oó]lares)\b/gi, '$1 $2');
   let toks = pre.split(/\s+/)
     .map((o) => o.replace(/^[¿¡"'(\[]+|[?!"')\],;:.]+$/g, ''))
@@ -1030,7 +1031,55 @@ function rachaHTML() {
       ${r.hoy ? '' : '<button class="btn btn-mini" data-action="sin-gasto">Hoy no gasté</button>'}<button class="link-btn" data-action="resumen">Ver tu semana</button></div></section>`;
 }
 function sheetPagos() {
-  openSheet(`<div class="form">${head('Tus pagos')}${vencidosHTML()}${pagosHTML(patrimonio())}${fijosHTML() || fijosVacioHTML()}</div>`);
+  openSheet(`<div class="form">${head('Tus pagos')}${vencidosHTML()}${pagosHTML(patrimonio())}${avisosHTML()}${fijosHTML() || fijosVacioHTML()}</div>`);
+}
+/* ----- Avisos de pago en el Calendario del iPhone ----- */
+const DIAS_AVISO = 2;
+const conDiaPago = () => tarjetas().filter((c) => c.diaPago >= 1 && c.diaPago <= 31);
+function avisosHTML() {
+  const con = conDiaPago(), sin = tarjetas().filter((c) => !con.includes(c) && saldoActual(c) > 0);
+  if (!con.length) return '';
+  return `<div class="banner"><div class="b-ico">🔔</div><div><b>Avisos en tu Calendario</b>Cada mes, ${DIAS_AVISO} días antes de pagar ${con.length === 1 ? esc(nomCorto(con[0])) : `tus ${con.length} tarjetas`}. Solo se guarda el nombre de la tarjeta, sin montos.${sin.length ? ` Falta el día de pago de ${esc(sin.map(nomCorto).join(', '))}.` : ''}<div class="b-actions"><button class="btn btn-white" data-action="avisos-calendario">Avisarme ${DIAS_AVISO} días antes</button></div></div></div>`;
+}
+function proximoDiaPago(dia) {
+  const t = hoyDate();
+  const f = fechaDia(t.getFullYear(), t.getMonth(), dia);
+  return f >= t ? f : fechaDia(t.getFullYear(), t.getMonth() + 1, dia);
+}
+// Archivo de calendario: un evento de todo el día por tarjeta, que se repite cada mes y avisa a las 9:00
+function icsPagos(lista) {
+  const txt = (v) => String(v).replace(/[\\;,]/g, (x) => `\\${x}`).replace(/\s+/g, ' ').trim();
+  const f8 = (d) => iso(d).replace(/-/g, '');
+  const doblar = (l) => { // el formato pide líneas cortas (75 bytes)
+    const out = []; let act = '', n = 0;
+    for (const ch of l) { const b = new TextEncoder().encode(ch).length; if (n + b > 73) { out.push(act); act = ' '; n = 1; } act += ch; n += b; }
+    return [...out, act].join('\r\n');
+  };
+  const sello = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Zafiro//Avisos de pago//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  for (const c of lista) {
+    const d = proximoDiaPago(c.diaPago);
+    // El día va en el UID: repetir no duplica, y si cambia tu día de pago el iPhone lo acepta como evento nuevo
+    // Día 29, 30 o 31: en los meses cortos vale el último día, igual que en Zafiro
+    const dias = c.diaPago > 28 ? `${[28, 29, 30, 31].filter((x) => x <= c.diaPago).join(',')};BYSETPOS=-1` : c.diaPago;
+    L.push('BEGIN:VEVENT', `UID:zafiro-pago-${txt(c.id)}-${c.diaPago}@zafiro`, `DTSTAMP:${sello}`,
+      `DTSTART;VALUE=DATE:${f8(d)}`, `DTEND;VALUE=DATE:${f8(addDays(d, 1))}`, `RRULE:FREQ=MONTHLY;BYMONTHDAY=${dias}`,
+      `SUMMARY:Pagar ${txt(c.nombre)}`, 'DESCRIPTION:Revisa el monto en Zafiro.', 'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:Pagar ${txt(c.nombre)}`, `TRIGGER:-P${DIAS_AVISO - 1}DT15H`, 'END:VALARM', 'END:VEVENT');
+  }
+  L.push('END:VCALENDAR');
+  return `${L.map(doblar).join('\r\n')}\r\n`;
+}
+function avisosCalendario() {
+  const lista = conDiaPago();
+  if (!lista.length) { toast('Agrega el día de pago de tus tarjetas'); return; }
+  const file = new File([icsPagos(lista)], 'avisos-zafiro.ics', { type: 'text/calendar' });
+  const esIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!esIOS) { descargar([file]); toast('Abre el archivo para agregarlo a tu calendario'); return; }
+  const url = URL.createObjectURL(file); // en iPhone, abrirlo sin descargar muestra los eventos para agregarlos
+  const a = document.createElement('a');
+  a.href = url; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function sheetTarjetas() {
   openSheet(`<div class="form">${head('Tus tarjetas')}${mejorTarjetaHTML()}${tarjetasHTML()}${cuotasHTML()}</div>`);
@@ -1736,6 +1785,15 @@ function opcionesCategoria(sel) {
   }
   return h;
 }
+// En iPhone una app web no puede encender sola el dictado: el micrófono está en el teclado. Esto lo explica paso a paso.
+const GUIA_CORTA = 'Toca el micrófono y di <b>qué fue, cuánto y con qué pagaste</b>.';
+const GUIA_PASOS = `<ol><li>En el teclado, toca el <b>micrófono</b> ${ICON.mic} de abajo a la derecha.</li><li>Di: <b>«almuerzo 12 soles Yape»</b>.</li><li>Revisa lo que se llenó y toca <b>Guardar</b>.</li></ol><small>¿No sale el micrófono? En tu iPhone: Ajustes → General → Teclado → Activar dictado.</small>`;
+function syncGuia(f, pasos) {
+  const g = $('#dic-guia', f);
+  if (!g) return;
+  g.hidden = !!f.elements.dictado.value.trim();
+  if (pasos && !g.dataset.pasos) { g.dataset.pasos = '1'; g.innerHTML = GUIA_PASOS; }
+}
 function sheetMov(m, tipoInicial = 'gasto', preset = null) {
   const edit = !!m;
   m = m || { tipo: tipoInicial, monto: null, moneda: 'PEN', montoCargo: null, descripcion: '', cuentaId: '', destinoId: '', categoriaId: '', fecha: hoyISO(), empresa: false, nota: '', fijoId: '', ...(preset || {}) };
@@ -1748,9 +1806,10 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     ${head(edit ? 'Editar movimiento' : 'Nuevo movimiento')}
     <div class="seg seg-tipo">${[['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['pago', 'Pagar tarjeta'], ['transferencia', 'Transferir']].map(([k, l]) => `<button type="button" data-action="mov-tipo" data-v="${k}" class="${m.tipo === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${fijo ? `<div class="banner"><div class="b-ico">📌</div><div><b>Gasto fijo: ${esc(fijo.descripcion)}</b>Revisa el monto (si este mes fue distinto, cámbialo) y guarda.</div></div>` : ''}
-    ${edit || fijo ? '' : `<div class="dictado"><div class="dic-fila"><span class="mic">${ICON.mic}</span>
+    ${edit || fijo ? '' : `<div class="dictado"><div class="dic-fila"><button type="button" class="mic" data-action="dictar" aria-label="Dictar el gasto">${ICON.mic}</button>
       <input id="f-dictado" name="dictado" type="text" placeholder="Dicta: almuerzo 12 soles Yape" aria-label="Dicta o escribe el gasto en una línea" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button type="button" class="btn btn-mini" data-action="pegar-dictado" aria-label="Pegar lo que dictaste con Siri">📋 Pegar</button></div>
+      <div class="dic-guia" id="dic-guia">${GUIA_CORTA}</div>
       <div class="sugerencia" id="sugerencia" hidden></div></div>`}
     <div class="lbl-monto" id="lbl-monto" hidden>Tu parte: lo que sale de tu cuenta</div>
     <div class="monto-box"><span class="monto-cur" id="monto-cur">${sym(m.moneda)}</span>
@@ -1799,6 +1858,7 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     f.addEventListener('input', onMovInput);
     f.addEventListener('change', onMovInput);
     const dic = f.elements.dictado;
+    if (dic) dic.addEventListener('focus', () => syncGuia(f, true));
     if (dic) dic.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dic.blur(); } });
   });
 }
@@ -1886,6 +1946,7 @@ function syncMovForm(f) {
   if (btn.textContent !== txt) btn.textContent = txt;
 }
 function aplicarDictado(f) {
+  syncGuia(f);
   const r = parseDictado(f.elements.dictado.value);
   const libre = (el) => el && !el.dataset.touched;
   const E = f.elements;
@@ -2630,6 +2691,7 @@ document.addEventListener('click', (e) => {
     case 'actualizar': actualizarApp(el); break;
     case 'tema': S.ajustes.tema = el.dataset.v; save(); render(); toast(`Tema ${TEMAS.find(([k]) => k === el.dataset.v)[1]} 💎`); break;
     case 'copiar-texto': navigator.clipboard?.writeText(el.dataset.texto || '').then(() => toast('Copiado ✓')).catch(() => toast('No se pudo copiar')); break;
+    case 'dictar': el.closest('form').elements.dictado.focus(); break;
     case 'pegar-dictado': {
       const f = el.closest('form');
       if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Mantén presionado el campo y elige «Pegar»'); break; }
@@ -2647,6 +2709,7 @@ document.addEventListener('click', (e) => {
     case 'filtro': ui.filtro = el.dataset.v; render(); break;
     case 'ver-porconfirmar': ui.filtro = 'porconfirmar'; ui.q = ''; irTab('movimientos'); break;
     case 'ver-pagos': sheetPagos(); break;
+    case 'avisos-calendario': avisosCalendario(); break;
     case 'ver-tarjetas': sheetTarjetas(); break;
     case 'ver-mes': ui.mesAn = hoyMk(); irTab('analisis'); break;
     case 'ver-empresa': ui.filtro = 'empresa'; ui.mesMov = ui.mesAn; irTab('movimientos'); break;

@@ -344,9 +344,14 @@ svg { display: block; flex: none; }
 
 .dictado { display: flex; flex-direction: column; gap: 8px; }
 .dictado > b { padding: 14px; border-radius: 14px; background: rgba(var(--acc-rgb), 0.12); font-weight: 600; }
-.dic-fila { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 16px; background: rgba(var(--acc-rgb), 0.12); border: 1px solid rgba(var(--acc2-rgb), 0.3); }
+.dic-fila { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 16px; background: rgba(var(--acc-rgb), 0.12); border: 1px solid rgba(var(--acc2-rgb), 0.3); }
 .dic-fila:focus-within { border-color: var(--blue-2); }
-.dictado .mic { width: 28px; height: 28px; flex: none; border-radius: 9px; background: var(--blue); display: grid; place-items: center; color: var(--btn-ink); }
+.dictado .mic { width: 44px; height: 44px; flex: none; border: 0; padding: 0; border-radius: 12px; background: var(--blue); display: grid; place-items: center; color: var(--btn-ink); }
+.dic-guia { font-size: 13.5px; line-height: 1.45; color: var(--text-2); padding: 0 4px; }
+.dic-guia b { color: var(--text); font-weight: 600; }
+.dic-guia ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.dic-guia svg { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; color: var(--blue-2); }
+.dic-guia small { display: block; margin-top: 6px; font-size: 12.5px; }
 .dictado input { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; background: none; border: 0; padding: 0; outline: none; text-overflow: ellipsis; }
 .dic-fila .btn-mini { flex: none; margin: 0; min-height: 44px; }
 .sugerencia { border-top: 1px solid var(--line); padding-top: 10px; }

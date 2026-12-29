@@ -34,7 +34,7 @@ En **Ajustes** (botón de arriba a la derecha):
 
 - Toca **+ Gasto** (botón azul grande).
 - **Rápido:** escribe el monto, toca el botón de **Yape, Plin o tu tarjeta** y luego **Guardar**, que siempre está a la vista. Después de Yape y Plin salen las que más usas; las demás están en **Otra**.
-- En el campo de dictado toca el **micrófono del teclado** y di, por ejemplo: *«almuerzo 12 soles Yape»*.
+- **Dictar:** toca el micrófono azul para abrir el teclado y luego el **micrófono del teclado** (abajo a la derecha). Di, por ejemplo: *«almuerzo 12 soles Yape»*. Si no sale, actívalo en el iPhone: Ajustes → General → Teclado → Activar dictado.
 - La app llena monto, cuenta y descripción. **Revisa y corrige** antes de tocar **Guardar**: nada se guarda sin que lo confirmes.
 - Si falta la cuenta o la categoría, queda como **«Por confirmar»**.
 - Si fue **pagado por la empresa**, activa ese interruptor: va a una lista aparte y no cuenta en tu ahorro.
@@ -43,6 +43,10 @@ En **Ajustes** (botón de arriba a la derecha):
 - **Si tu empresa pone una parte de tu ahorro** (por ejemplo, US$ 700): en **Transferir**, escribe solo tu parte, elige la cuenta de ahorro y activa **Mi empresa pone otra parte**. Tu saldo baja solo por lo tuyo y el ahorro sube por las dos partes.
 - **ISD de tus tarjetas de Ecuador:** en **Análisis** ves cuánto llevas del monto anual sin impuesto (US$ 5,188.26 para 2025–2027, sumando todas tus tarjetas) y cuánto pagarías si lo pasas. Tócalo para ver el detalle y sumar lo que compraste antes de usar la app.
 - **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Revisar** y luego **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
+
+### Avisos de pago
+
+**Inicio → Próximos pagos → Ver todos → Avisarme 2 días antes** agrega las fechas de pago de tus tarjetas al Calendario del iPhone, que avisa cada mes. Avisa aunque ya hayas pagado. Si cambia tu día de pago, vuelve a tocar el botón y borra el evento anterior del Calendario.
 
 ### Quitar una tarjeta o cuenta
 
