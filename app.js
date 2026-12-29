@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -195,6 +195,11 @@ function estadoInicial() {
     ejemplo: null,
   };
 }
+// Parte que pone tu empresa directo en tu ahorro (ej. US$ 700 al cambio del día): { monto, moneda, tc }
+function aporteBase(a) {
+  if (!a || typeof a !== 'object' || !(a.monto > 0)) return null;
+  return { monto: a.monto, moneda: a.moneda === 'USD' ? 'USD' : 'PEN', tc: a.tc > 0 ? a.tc : null };
+}
 function normalizar(raw) {
   const base = estadoInicial();
   if (!raw || typeof raw !== 'object') return base;
@@ -219,7 +224,7 @@ function normalizar(raw) {
       categoriaId: m.categoriaId || null, fecha: String(m.fecha).slice(0, 10), empresa: !!m.empresa,
       nota: String(m.nota || ''), creado: Number(m.creado) || Date.now(), demo: !!m.demo, yaEnSaldo: !!m.yaEnSaldo, fijoId: m.fijoId || null,
       cuotas: parseInt(m.cuotas, 10) > 1 ? parseInt(m.cuotas, 10) : null, cuotaMonto: typeof m.cuotaMonto === 'number' ? m.cuotaMonto : null,
-      tc: typeof m.tc === 'number' ? m.tc : null, yaEnSaldoIds: Array.isArray(m.yaEnSaldoIds) ? m.yaEnSaldoIds : null, enEcuador: !!m.enEcuador,
+      tc: typeof m.tc === 'number' ? m.tc : null, yaEnSaldoIds: Array.isArray(m.yaEnSaldoIds) ? m.yaEnSaldoIds : null, enEcuador: !!m.enEcuador, aporteEmpresa: aporteBase(m.aporteEmpresa),
       tea: typeof m.tea === 'number' ? m.tea : null, cuotaModo: ['tea', 'cuota', 'sin'].includes(m.cuotaModo) ? m.cuotaModo : null,
     }));
   }
@@ -281,6 +286,15 @@ function montoEn(m, cuenta) {
   if (!tc) return null;
   return cuenta.moneda === 'USD' ? m.monto / tc : m.monto * tc;
 }
+// Lo que pone la empresa, en la moneda de la cuenta que lo recibe (0 si no puso nada, null si falta el tipo de cambio)
+function aporteEn(m, moneda) {
+  const a = m.tipo === 'transferencia' ? m.aporteEmpresa : null;
+  if (!a) return 0;
+  if (a.moneda === moneda) return a.monto;
+  const tc = a.tc || S.ajustes.tc;
+  if (!tc) return null;
+  return round2(moneda === 'USD' ? a.monto / tc : a.monto * tc);
+}
 function toPEN(m) {
   if (m.moneda === 'PEN') return m.monto;
   const tc = tcDe(m);
@@ -303,8 +317,9 @@ function efectoEn(m, c) {
   if (dest && dest.id === c.id && esInterno(m.tipo) && (!orig || orig.id !== c.id)) {
     rel = true;
     const a = montoEn(m, c);
-    if (a == null) return null;
-    d += cred ? -a : a;
+    const ap = aporteEn(m, c.moneda);
+    if (a == null || ap == null) return null;
+    d += cred ? -a : a + ap;
   }
   return rel ? d : undefined;
 }
@@ -1317,6 +1332,11 @@ function planCardHTML(pl) {
   else if (ip.meta) facts.push('<span><b>¡Meta alcanzada!</b> 🎉</span>');
   if (pl.modo === 'neto') facts.push('<span>Usa tu saldo de ahorro neto (líquido − deudas)</span>');
   if (pl.modo === 'cuenta') facts.push(`<span>Usa el saldo de <b>${esc(nombreCuenta(pl.cuentaId) || 'una cuenta que ya no existe')}</b></span>`);
+  if (pl.modo === 'cuenta') {
+    const ce = getCuenta(pl.cuentaId);
+    const emp = ce ? S.movimientos.filter((m) => m.destinoId === ce.id).reduce((t, m) => t + (aporteEn(m, ce.moneda) || 0), 0) : 0;
+    if (emp > 0) facts.push(`<span>Tu empresa ha puesto <b>${money(emp, ce.moneda)}</b></span>`);
+  }
   if (ip.llegada) {
     const fl = (d) => `${d.getDate()} ${MESES_C[d.getMonth()]} ${d.getFullYear()}`;
     facts.push(`<span>A tu ritmo (${money(ip.aporte)}/mes, el día ${diaAhorro()}) llegas el <b>${fl(ip.llegada)}</b>, con tu aporte n.º ${ip.nAportes}: tendrías <b>${money(ip.totalLlegada)}</b>${ip.totalLlegada > ip.meta ? ` (${money(ip.totalLlegada - ip.meta)} más que la meta)` : ''} · estimado</span>`);
@@ -1417,6 +1437,7 @@ function movItemHTML(it) {
   } else if (m.tipo === 'ingreso') sub = `Ingreso a ${cu ? esc(cu.nombre) : 'cuenta por confirmar'}`;
   else sub = `${cu ? esc(cu.nombre) : 'Origen por confirmar'} → ${esc(nombreCuenta(m.destinoId) || (m.tipo === 'pago' ? 'tarjeta' : 'cuenta por confirmar'))}`;
   if (m.empresa) tags.push('<span class="badge">Empresa</span>');
+  if (m.tipo === 'transferencia' && m.aporteEmpresa) tags.push(`<span class="badge">Empresa +${money(m.aporteEmpresa.monto, m.aporteEmpresa.moneda)}</span>`);
   if (m.montoCargo != null) tags.push(`<span class="badge badge-gray">Cargo ${money(m.montoCargo, 'USD')}</span>`);
   if (m.yaEnSaldo) tags.push('<span class="badge badge-gray">Ya en saldo</span>');
   if (k) {
@@ -1605,7 +1626,7 @@ function vAjustes() {
     else if (compartenCon(c).length) sub += ` · límite compartido con ${compartenCon(c).map((x) => esc(x.nombre)).join(', ')}`;
     if (c.tipo === 'billetera') sub = c.asociadaA ? `Sale de ${esc(nombreCuenta(c.asociadaA))}` : `Asociada a ${esc(c.asociadaTexto || '—')} · sin vincular`;
     const end = c.tipo === 'billetera' ? '' : s == null ? '<span class="muted">Sin saldo</span>' : `${money(s, c.moneda)}<small>${c.tipo === 'credito' ? 'deuda' : 'saldo'}</small>`;
-    return `<button class="set-row" data-action="edit-cuenta" data-id="${c.id}"><div class="ico">${ico}</div><div class="row-main"><div class="row-title">${esc(c.nombre)}${c.activa ? '' : ' <span class="badge badge-gray">oculta</span>'}</div><div class="row-sub">${sub}</div></div><div class="row-end">${end}</div><span class="chev">${ICON.chevron}</span></button>`;
+    return `<button class="set-row" data-action="edit-cuenta" data-id="${c.id}"><div class="ico">${ico}</div><div class="row-main"><div class="row-title">${esc(c.nombre)}${c.activa ? '' : ' <span class="badge badge-gray">quitada</span>'}</div><div class="row-sub">${sub}</div></div><div class="row-end">${end}</div><span class="chev">${ICON.chevron}</span></button>`;
   };
   const instalada = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
   return `<h1 class="view-title">Ajustes</h1>
@@ -1613,7 +1634,7 @@ function vAjustes() {
     ${sec(`${ICON.shield} Respaldo`, `<div class="facts" style="margin-top:0"><span>Datos en esta app: <b>${resumenDatos(S).texto}</b></span><span>Último respaldo: <b>${d == null ? 'nunca' : d === 0 ? 'hoy' : `hace ${plural(d, 'día', 'días')}`}</b></span></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-primary" data-action="exportar">${ICON.down} Exportar</button><button class="btn" data-action="importar">${ICON.upload} Importar</button></div>
       <div class="card-note">Al exportar, elige «Guardar en Archivos» → iCloud Drive. Importar restaura un respaldo o agrega movimientos; antes te muestra la lista.</div>`, '', 'sec-respaldo')}
-    ${sec('Cuentas y tarjetas', `<div class="list">${S.cuentas.map(cuentaRow).join('')}</div><button class="btn btn-block" style="margin-top:10px" data-action="nueva-cuenta">+ Agregar cuenta</button>
+    ${sec('Cuentas y tarjetas', `<div class="list">${[...S.cuentas].sort((x, y) => (y.activa ? 1 : 0) - (x.activa ? 1 : 0)).map(cuentaRow).join('')}</div><button class="btn btn-block" style="margin-top:10px" data-action="nueva-cuenta">+ Agregar cuenta</button>
       <div class="card-note">Solo guardamos el nombre y, si quieres, los últimos 4 dígitos. Nunca el número completo.</div>`, '', 'sec-cuentas')}
     ${sec('📌 Gastos fijos', `${S.fijos.length ? `<div class="list">${S.fijos.map((f) => `<button class="set-row" data-action="edit-fijo" data-id="${f.id}"><div class="row-main"><div class="row-title">${esc(f.descripcion || 'Gasto fijo')}${f.activo ? '' : ' <span class="badge badge-gray">pausado</span>'}</div><div class="row-sub">Día ${f.dia} · ${esc(nombreCuenta(f.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(f.categoriaId)?.nombre || 'Por confirmar')}</div></div><div class="row-end">${money(f.monto, f.moneda)}</div><span class="chev">${ICON.chevron}</span></button>`).join('')}</div>
       <div class="facts"><span>Total al mes: <b>${money(fijosMes().total)}</b></span></div>` : '<div class="card-note" style="margin-top:0">Lo que pagas todos los meses: alquiler, internet, celular, streaming, gimnasio…</div>'}
@@ -1731,6 +1752,7 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
       <input id="f-dictado" name="dictado" type="text" placeholder="Dicta: almuerzo 12 soles Yape" aria-label="Dicta o escribe el gasto en una línea" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button type="button" class="btn btn-mini" data-action="pegar-dictado" aria-label="Pegar lo que dictaste con Siri">📋 Pegar</button></div>
       <div class="sugerencia" id="sugerencia" hidden></div></div>`}
+    <div class="lbl-monto" id="lbl-monto" hidden>Tu parte: lo que sale de tu cuenta</div>
     <div class="monto-box"><span class="monto-cur" id="monto-cur">${sym(m.moneda)}</span>
       <input name="monto" class="monto-input" inputmode="decimal" placeholder="0.00" value="${m.monto ?? ''}" aria-label="Monto">
       <div class="seg seg-mini">${['PEN', 'USD'].map((c) => `<button type="button" data-action="mov-moneda" data-v="${c}" class="${m.moneda === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
@@ -1752,6 +1774,15 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
       <small id="hint-cargo"></small></label>
     <label class="field"><span>Descripción</span><input name="descripcion" value="${esc(m.descripcion)}" placeholder="¿En qué fue?" autocapitalize="sentences"></label>
     <label class="field" data-show="destino"><span id="lbl-destino">Tarjeta que pagas</span><select name="destinoId">${opcionesDestino(m.destinoId, m.tipo)}</select></label>
+    <label class="switch" data-show="aporte"><input type="checkbox" name="conAporte" ${m.aporteEmpresa ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Mi empresa pone otra parte</b><small>La deposita directo en esa cuenta. No sale de tu dinero.</small></span></label>
+    <div class="form cuotas-box" data-show="aporte2">
+      <div class="grid2">
+        <label class="field"><span>¿Cuánto pone?</span><input name="apMonto" inputmode="decimal" placeholder="0.00" value="${m.aporteEmpresa?.monto ?? ''}"></label>
+        <label class="field"><span>Moneda</span><select name="apMoneda">${[['USD', 'Dólares'], ['PEN', 'Soles']].map(([k, l]) => `<option value="${k}" ${(m.aporteEmpresa?.moneda || 'USD') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+      <label class="field" data-show="aporteTc"><span>Tipo de cambio de ese día</span><input name="apTc" inputmode="decimal" placeholder="Ej: 3.75" value="${m.aporteEmpresa?.tc ?? ''}"></label>
+      <div class="cuota-prev" id="aporte-prev"></div>
+    </div>
     <label class="field" data-show="categoria"><span>Categoría</span><select name="categoriaId">${opcionesCategoria(m.categoriaId)}</select></label>
     <label class="field"><span>Fecha</span><input type="date" name="fecha" value="${m.fecha}"></label>
     <label class="switch" data-show="ensaldo"><input type="checkbox" name="yaEnSaldo" ${m.yaEnSaldo ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Ya está incluido en el saldo que cargaste</b><small><span id="ensaldo-txt"></span> Se guarda para tus análisis sin descontarlo otra vez.</small></span></label>
@@ -1807,7 +1838,23 @@ function syncMovForm(f) {
     ? `Es anterior al saldo que pusiste en ${incluidas.map((c) => `${c.nombre} (${fCorta(new Date(c.saldoTs))})`).join(' y ')}.`
     : 'Lo marcaste como incluido en tu saldo.';
   const esCredito = tipo === 'gasto' && resolveCuenta(selCu)?.tipo === 'credito';
-  const show = { cargo, destino: esInterno(tipo), categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, isd: tipo === 'gasto' && esEcuador(origen), cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
+  // Aporte entre dos: tu parte sale de tu cuenta y la de la empresa entra directo
+  const conAporte = tipo === 'transferencia' && destino?.tipo === 'debito';
+  const E = f.elements, aporte2 = conAporte && E.conAporte.checked;
+  if (aporte2 && !E.apMonto.value && !E.apMonto.dataset.touched) { // recuerda lo que puso la última vez
+    const ult = S.movimientos.filter((x) => x.aporteEmpresa && x.destinoId === destino.id).sort((x, y) => (x.fecha < y.fecha ? 1 : -1))[0];
+    if (ult) { E.apMonto.value = ult.aporteEmpresa.monto; if (!E.apMoneda.dataset.touched) E.apMoneda.value = ult.aporteEmpresa.moneda; }
+  }
+  const aporteTc = aporte2 && E.apMoneda.value !== destino.moneda;
+  if (aporteTc && !E.apTc.value && !E.apTc.dataset.touched && S.ajustes.tc) E.apTc.value = S.ajustes.tc;
+  if (aporte2) {
+    const mio = montoEn({ monto: num(E.monto.value) || 0, moneda, montoCargo: moneda === 'PEN' ? num(E.montoCargo.value) : null }, destino);
+    const suyo = aporteEn({ tipo, aporteEmpresa: { monto: num(E.apMonto.value) || 0, moneda: E.apMoneda.value, tc: num(E.apTc.value) } }, destino.moneda);
+    const prev = $('#aporte-prev', f), html = mio == null || suyo == null ? '<small class="muted">Escribe el tipo de cambio para ver el total.</small>'
+      : [['Tu parte', mio], ['Empresa', suyo], ['Total', mio + suyo]].map(([k, v]) => `<div><span>${k}</span><b>${money(v, destino.moneda)}</b></div>`).join('');
+    if (prev.dataset.v !== html) { prev.dataset.v = html; prev.innerHTML = html; } // solo si cambia, para no perder el toque en Guardar
+  }
+  const show = { aporte: conAporte, aporte2, aporteTc, cargo, destino: esInterno(tipo), categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, isd: tipo === 'gasto' && esEcuador(origen), cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
   $$('[data-show]', f).forEach((el) => { el.hidden = !show[el.dataset.show]; });
   if (show.cuotas2) {
     const modo = f.elements.cuotaModo.value;
@@ -1824,6 +1871,7 @@ function syncMovForm(f) {
       : '<small class="muted">Completa el monto, el número de cuotas y la tasa o la cuota.</small>';
   }
   $('#lbl-cuenta', f).textContent = { gasto: 'Pagado con', ingreso: 'Entra a', pago: 'Pagas desde', transferencia: 'Sale de' }[tipo];
+  $('#lbl-monto', f).hidden = !aporte2;
   $('#lbl-destino', f).textContent = tipo === 'transferencia' ? 'Entra a' : 'Tarjeta que pagas';
   $$('.rapida[data-id]', f).forEach((b) => { const on = b.dataset.id === selCu; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const cu = getCuenta(selCu);
@@ -1874,6 +1922,7 @@ function guardarMov(f) {
     categoriaId: tipo === 'gasto' ? E.categoriaId.value || null : null,
     fecha: E.fecha.value || hoyISO(), empresa: tipo === 'gasto' && E.empresa.checked, nota: E.nota.value.trim(),
   };
+  m.aporteEmpresa = null;
   m.enEcuador = !E.enEcuador.closest('[data-show]').hidden && E.enEcuador.checked;
   const mc = num(E.montoCargo.value);
   if (mc && !E.montoCargo.closest('[data-show]').hidden) m.montoCargo = round2(mc);
@@ -1906,6 +1955,12 @@ function guardarMov(f) {
   if (tipo === 'transferencia') {
     if (!m.cuentaId || !m.destinoId) { toast(m.cuentaId ? 'Elige a qué cuenta entra' : 'Elige de qué cuenta sale'); return; }
     if ((resolveCuenta(m.cuentaId) || {}).id === m.destinoId) { toast('Elige dos cuentas distintas'); return; }
+    if (!E.apMonto.closest('[data-show]').hidden) {
+      const am = num(E.apMonto.value), usaTc = !E.apTc.closest('[data-show]').hidden, tc = usaTc ? num(E.apTc.value) : null;
+      if (!(am > 0)) { toast('Escribe cuánto pone tu empresa'); E.apMonto.focus(); return; }
+      if (usaTc && !(tc > 0)) { toast('Escribe el tipo de cambio de ese día'); E.apTc.focus(); return; }
+      m.aporteEmpresa = aporteBase({ monto: round2(am), moneda: E.apMoneda.value, tc });
+    }
   }
   const prev = S.movimientos.find((x) => x.id === m.id);
   const antesH = estadoHabitos();
@@ -1967,9 +2022,9 @@ function sheetCuenta(c) {
     </div>
     <label class="field"><span>Últimos 4 dígitos (opcional)</span><input name="ultimos4" inputmode="numeric" maxlength="4" pattern="\\d{4}" value="${esc(c.ultimos4)}" placeholder="1234"><small>Nunca escribas el número completo de la tarjeta.</small></label>
     <label class="field"><span>Nota</span><input name="nota" value="${esc(c.nota)}"></label>
-    <label class="switch"><input type="checkbox" name="activa" ${c.activa ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Mostrar en la app</b><small>Apágalo si ya no usas esta cuenta.</small></span></label>
+    ${c.activa ? '' : '<label class="switch"><input type="checkbox" name="activa"><span class="switch-ui"></span><span class="switch-txt"><b>Volver a mostrarla en la app</b><small>La quitaste. Actívalo y guarda para usarla otra vez.</small></span></label>'}
     <div class="sheet-actions"><button class="btn btn-primary btn-xl" type="submit">Guardar</button>
-    ${!nueva && c.custom ? `<button type="button" class="btn btn-danger" data-action="borrar-cuenta" data-id="${c.id}">Borrar cuenta</button>` : ''}</div>
+    ${!nueva && c.activa ? `<button type="button" class="btn btn-danger" data-action="borrar-cuenta" data-id="${c.id}">Quitar esta ${c.tipo === 'credito' ? 'tarjeta' : 'cuenta'}</button>` : ''}</div>
   </form>`;
   openSheet(html, (root) => {
     const f = $('form', root);
@@ -2019,7 +2074,7 @@ function guardarCuenta(f) {
   if (u4 && u4.length !== 4) { toast('Solo los últimos 4 dígitos'); return; }
   c.ultimos4 = u4;
   c.nota = E.nota.value.trim();
-  c.activa = E.activa.checked;
+  if (E.activa) c.activa = E.activa.checked;
   if (c.tipo === 'credito' && !hija) {
     const cupoHoy = num(E.cupoHoy.value);
     if (cupoHoy != null) {
@@ -2240,10 +2295,10 @@ function guardarParam(f) {
 /* ---------------- Respaldo ---------------- */
 function csvMovs() {
   const q = (v) => { const s = v == null ? '' : String(v); return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const cols = ['fecha', 'tipo', 'descripcion', 'monto', 'moneda', 'monto_cargo_usd', 'cuenta', 'cuenta_destino', 'categoria', 'nivel', 'pagado_por_empresa', 'nota'];
+  const cols = ['fecha', 'tipo', 'descripcion', 'monto', 'moneda', 'monto_cargo_usd', 'cuenta', 'cuenta_destino', 'categoria', 'nivel', 'pagado_por_empresa', 'nota', 'aporte_empresa', 'aporte_moneda', 'aporte_tc'];
   const rows = [...S.movimientos].sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map((m) => {
     const cat = getCat(m.categoriaId);
-    return [m.fecha, m.tipo, m.descripcion, m.monto.toFixed(2), m.moneda, m.montoCargo != null ? m.montoCargo.toFixed(2) : '', nombreCuenta(m.cuentaId) || 'Por confirmar', nombreCuenta(m.destinoId) || '', m.tipo === 'gasto' ? (cat ? cat.nombre : 'Por confirmar') : '', cat ? NIVELES[cat.nivel].nombre : '', m.empresa ? 'si' : 'no', m.nota].map(q).join(',');
+    return [m.fecha, m.tipo, m.descripcion, m.monto.toFixed(2), m.moneda, m.montoCargo != null ? m.montoCargo.toFixed(2) : '', nombreCuenta(m.cuentaId) || 'Por confirmar', nombreCuenta(m.destinoId) || '', m.tipo === 'gasto' ? (cat ? cat.nombre : 'Por confirmar') : '', cat ? NIVELES[cat.nivel].nombre : '', m.empresa ? 'si' : 'no', m.nota, m.aporteEmpresa ? m.aporteEmpresa.monto.toFixed(2) : '', m.aporteEmpresa?.moneda || '', m.aporteEmpresa?.tc || ''].map(q).join(',');
   });
   return [cols.join(','), ...rows].join('\n');
 }
@@ -2524,9 +2579,17 @@ document.addEventListener('click', (e) => {
     case 'transferir-plan': { const p = getPlan(id); if (p) sheetMov(null, 'transferencia', { destinoId: p.cuentaId }); break; }
     case 'nueva-cuenta': sheetCuenta(null); break;
     case 'borrar-cuenta': {
-      const usados = S.movimientos.some((m) => m.cuentaId === id || m.destinoId === id);
-      if (usados) { toast('Tiene movimientos: mejor apaga «Mostrar en la app»'); break; }
-      if (confirm('¿Borrar esta cuenta?')) { S.cuentas = S.cuentas.filter((c) => c.id !== id); save(); closeSheet(true); render(); }
+      const c = getCuenta(id);
+      if (!c) break;
+      // Si algo la usa, no se borra: se quita de la vista y el historial queda completo
+      const n = S.movimientos.filter((m) => m.cuentaId === id || m.destinoId === id).length;
+      const enUso = n || S.fijos.some((x) => x.cuentaId === id) || S.planes.some((x) => x.cuentaId === id) || S.cuentas.some((x) => x.lineaDe === id || x.asociadaA === id);
+      const sa = saldoActual(c);
+      const aviso = sa ? `\n\n${c.tipo === 'credito' ? 'Su deuda' : 'Su saldo'} de ${money(sa, c.moneda)} dejará de contar en tus totales.` : '';
+      const queda = n ? `\n\nLo que ya registraste con ella se conserva (${plural(n, 'movimiento', 'movimientos')}).` : '';
+      if (!confirm(`¿Quitar ${c.nombre} de la app?${aviso}${queda}${enUso ? '\n\nPuedes recuperarla en Ajustes → Cuentas y tarjetas.' : ''}`)) break;
+      if (enUso) c.activa = false; else S.cuentas = S.cuentas.filter((x) => x.id !== id);
+      save(); closeSheet(true); render(); toast(`${c.nombre} ya no aparece en la app`);
       break;
     }
     case 'edit-cat': sheetCat(getCat(id)); break;

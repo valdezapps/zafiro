@@ -747,3 +747,4 @@ form[data-form="agregar"] .row-sub { white-space: normal; }
 .aviso-bad { background: rgba(208, 59, 59, 0.14); border-color: rgba(208, 59, 59, 0.4); }
 .aviso-bad svg { color: var(--bad-ink); }
 .mas-lista { border-top: 0; padding-top: 0; color: inherit; }
+.lbl-monto { font-size: 14px; font-weight: 600; color: var(--text-2); margin-bottom: -6px; }

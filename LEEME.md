@@ -40,8 +40,13 @@ En **Ajustes** (botón de arriba a la derecha):
 - Si fue **pagado por la empresa**, activa ese interruptor: va a una lista aparte y no cuenta en tu ahorro.
 - Diners: si compras en soles y te cargan en dólares, anota también el monto en US$.
 - **Pasar dinero entre tus cuentas** (por ejemplo, a tu ahorro de vivienda): toca **+ Gasto → Transferir**, o **Planes → Pasar dinero a esta cuenta**. No cuenta como gasto ni como ingreso.
+- **Si tu empresa pone una parte de tu ahorro** (por ejemplo, US$ 700): en **Transferir**, escribe solo tu parte, elige la cuenta de ahorro y activa **Mi empresa pone otra parte**. Tu saldo baja solo por lo tuyo y el ahorro sube por las dos partes.
 - **ISD de tus tarjetas de Ecuador:** en **Análisis** ves cuánto llevas del monto anual sin impuesto (US$ 5,188.26 para 2025–2027, sumando todas tus tarjetas) y cuánto pagarías si lo pasas. Tócalo para ver el detalle y sumar lo que compraste antes de usar la app.
 - **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Revisar** y luego **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
+
+### Quitar una tarjeta o cuenta
+
+**Ajustes → Cuentas y tarjetas**, toca la tarjeta y, al final, **Quitar esta tarjeta**. Sus gastos pasados se conservan y puedes volver a mostrarla cuando quieras.
 
 ### Dónde está cada cosa
 
