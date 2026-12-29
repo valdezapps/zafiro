@@ -347,10 +347,15 @@ svg { display: block; flex: none; }
 .dic-fila { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 16px; background: rgba(var(--acc-rgb), 0.12); border: 1px solid rgba(var(--acc2-rgb), 0.3); }
 .dic-fila:focus-within { border-color: var(--blue-2); }
 .dictado .mic { width: 44px; height: 44px; flex: none; border: 0; padding: 0; border-radius: 12px; background: var(--blue); display: grid; place-items: center; color: var(--btn-ink); }
+.dictado .mic.oyendo { background: #e5484d; animation: latido 1.1s ease-in-out infinite; }
+.dictado .mic .parar { width: 15px; height: 15px; border-radius: 4px; background: #fff; }
+@media (prefers-reduced-motion: reduce) { .dictado .mic.oyendo { animation: none; } }
 .dic-guia { font-size: 13.5px; line-height: 1.45; color: var(--text-2); padding: 0 4px; }
 .dic-guia b { color: var(--text); font-weight: 600; }
 .dic-guia ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .dic-guia svg { display: inline-block; width: 15px; height: 15px; vertical-align: -2px; color: var(--blue-2); }
+.dic-guia p { margin: 0 0 6px; }
+.dic-guia .link-btn { display: block; font-size: 13.5px; padding: 6px 0 0; min-height: 36px; }
 .dic-guia small { display: block; margin-top: 6px; font-size: 12.5px; }
 .dictado input { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; background: none; border: 0; padding: 0; outline: none; text-overflow: ellipsis; }
 .dic-fila .btn-mini { flex: none; margin: 0; min-height: 44px; }

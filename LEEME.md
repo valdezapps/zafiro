@@ -34,7 +34,7 @@ En **Ajustes** (botón de arriba a la derecha):
 
 - Toca **+ Gasto** (botón azul grande).
 - **Rápido:** escribe el monto, toca el botón de **Yape, Plin o tu tarjeta** y luego **Guardar**, que siempre está a la vista. Después de Yape y Plin salen las que más usas; las demás están en **Otra**.
-- **Dictar:** toca el micrófono azul para abrir el teclado y luego el **micrófono del teclado** (abajo a la derecha). Di, por ejemplo: *«almuerzo 12 soles Yape»*. Si no sale, actívalo en el iPhone: Ajustes → General → Teclado → Activar dictado.
+- **Dictar:** toca el micrófono azul y habla: *«almuerzo 12 soles Yape»*. La primera vez, el iPhone pide permiso: elige **Permitir**. Al hacer una pausa, termina solo. Si tu iPhone no lo deja, toca el texto y usa el micrófono del teclado.
 - La app llena monto, cuenta y descripción. **Revisa y corrige** antes de tocar **Guardar**: nada se guarda sin que lo confirmes.
 - Si falta la cuenta o la categoría, queda como **«Por confirmar»**.
 - Si fue **pagado por la empresa**, activa ese interruptor: va a una lista aparte y no cuenta en tu ahorro.

@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1704,7 +1704,7 @@ function vAjustes() {
       <button class="btn btn-block" style="margin-top:10px" data-action="nueva-cat">+ Agregar categoría</button>${leyendaNiveles()}</details>`)}
     ${sec('Datos de ejemplo', `<div class="card-note" style="margin-top:0">Datos ficticios para probar la app. Al borrarlos, tus cuentas vuelven a como estaban.</div>
       <div class="btn-row" style="margin-top:12px"><button class="btn" data-action="cargar-ejemplo" ${S.ejemplo ? 'disabled' : ''}>Cargar ejemplo</button><button class="btn btn-danger" data-action="borrar-ejemplo" ${S.ejemplo ? '' : 'disabled'}>Borrar ejemplo</button></div>`)}
-    ${sec('Privacidad', `<ul class="privacy"><li>Tus datos se guardan solo en este iPhone.</li><li>No hay cuentas, login ni servidor. La app no puede enviar datos a ningún sitio.</li><li>Si borras Safari/la app sin exportar, pierdes los datos: exporta cada semana.</li></ul>
+    ${sec('Privacidad', `<ul class="privacy"><li>Tus datos se guardan solo en este iPhone.</li><li>No hay cuentas, login ni servidor. La app no puede enviar datos a ningún sitio.</li><li>Si dictas con el micrófono, tu iPhone convierte la voz en texto y Apple puede procesarla en sus servidores. Zafiro no guarda el audio.</li><li>Si borras Safari/la app sin exportar, pierdes los datos: exporta cada semana.</li></ul>
       <button class="btn btn-danger btn-block" style="margin-top:8px" data-action="borrar-todo">Borrar todos mis datos</button>`)}
     <img class="foot-logo" src="splash.jpg" alt="Zafiro · El valor de tener el control" loading="lazy">
     <div class="foot">Versión ${APP_VERSION} · Finanzas privadas</div>`;
@@ -1737,6 +1737,7 @@ function openSheet(html, onMount) {
 }
 function closeSheet(force = false) {
   if (!force && sheetDirty && !confirm('¿Descartar lo que escribiste? No se guardará.')) return;
+  soltarVoz();
   $('#sheet').hidden = true;
   $('#sheet-body').innerHTML = '';
   document.body.classList.remove('locked');
@@ -1785,14 +1786,88 @@ function opcionesCategoria(sel) {
   }
   return h;
 }
-// En iPhone una app web no puede encender sola el dictado: el micrófono está en el teclado. Esto lo explica paso a paso.
+/* ----- Dictar con el micrófono, dentro de Zafiro ----- */
 const GUIA_CORTA = 'Toca el micrófono y di <b>qué fue, cuánto y con qué pagaste</b>.';
 const GUIA_PASOS = `<ol><li>En el teclado, toca el <b>micrófono</b> ${ICON.mic} de abajo a la derecha.</li><li>Di: <b>«almuerzo 12 soles Yape»</b>.</li><li>Revisa lo que se llenó y toca <b>Guardar</b>.</li></ol><small>¿No sale el micrófono? En tu iPhone: Ajustes → General → Teclado → Activar dictado.</small>`;
+const Voz = window.SpeechRecognition || window.webkitSpeechRecognition;
+const CLAVE_VOZ = 'zafiro.voz'; // 'teclado': en este iPhone la voz no llegó y se usa el micrófono del teclado
+let vozFallos = 0;
+const porTeclado = () => { if (!Voz) return true; try { return localStorage.getItem(CLAVE_VOZ) === 'teclado'; } catch { return false; } };
+function usarTeclado(si) { vozFallos = 0; try { if (si) localStorage.setItem(CLAVE_VOZ, 'teclado'); else localStorage.removeItem(CLAVE_VOZ); } catch { /* sin espacio: vale solo por esta vez */ } }
+const guiaTeclado = () => GUIA_PASOS + (Voz ? '<button type="button" class="link-btn" data-action="voz-reintentar">Volver a probar la voz aquí</button>' : '');
+let oyendo = null; // { r, f, reloj, texto }
+const guiaHTML = (f, html) => { const g = $('#dic-guia', f); if (g) { delete g.dataset.pasos; g.innerHTML = html; g.hidden = false; } };
+function pintarMic(f, on) {
+  const b = $('[data-action=dictar]', f);
+  if (!b) return;
+  b.classList.toggle('oyendo', on);
+  b.innerHTML = on ? '<i class="parar"></i>' : ICON.mic;
+  b.setAttribute('aria-label', on ? 'Terminar de dictar' : 'Dictar el gasto');
+}
+function soltarVoz(aviso) { // deja de escuchar y vuelve al estado normal
+  if (!oyendo) return;
+  const { r, f, reloj } = oyendo;
+  oyendo = null;
+  clearTimeout(reloj);
+  try { r.abort(); } catch { /* ya estaba detenido */ }
+  if (!f.isConnected) return;
+  pintarMic(f, false);
+  f.elements.dictado.placeholder = 'Dicta: almuerzo 12 soles Yape';
+  if (aviso) guiaHTML(f, aviso);
+  else { guiaHTML(f, GUIA_CORTA); syncGuia(f); }
+}
+function vozFallo(motivo) { // al segundo fallo seguido pasa al teclado, para no hacerte insistir
+  vozFallos++;
+  if (vozFallos < 2) { soltarVoz(`${motivo} Toca el micrófono para probar otra vez.`); return; }
+  usarTeclado(true);
+  soltarVoz(`<p>Aquí no me llega tu voz. Toca el micrófono azul para abrir el teclado y dictar desde ahí:</p>${guiaTeclado()}`);
+}
+function dictar(f) {
+  if (oyendo) { try { oyendo.r.stop(); } catch { /* ya terminó */ } oyendo.esperar(1200); return; } // deja llegar la última palabra
+  const campo = f.elements.dictado;
+  if (porTeclado()) { campo.focus(); syncGuia(f, true); return; }
+  const r = new Voz();
+  const yo = { r, f, reloj: 0, texto: '' };
+  const fin = () => { if (yo.texto) soltarVoz(); else vozFallo('No te escuché.'); };
+  const esperar = (ms) => { clearTimeout(yo.reloj); yo.reloj = setTimeout(() => { if (oyendo === yo) fin(); }, ms); };
+  yo.esperar = esperar;
+  r.lang = 'es-PE'; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+  r.onstart = () => {
+    if (oyendo !== yo) return;
+    pintarMic(f, true);
+    campo.value = ''; campo.placeholder = 'Te escucho…';
+    aplicarDictado(f); syncMovForm(f);
+    guiaHTML(f, 'Di, por ejemplo: <b>«almuerzo 12 soles Yape»</b>. Al terminar, espera un momento o toca el cuadrado.');
+    esperar(9000);
+  };
+  r.onresult = (e) => {
+    if (oyendo !== yo || !f.isConnected) return;
+    const t = [...e.results].map((x) => x[0].transcript.trim()).filter(Boolean).join(' ');
+    if (!t) return;
+    yo.texto = t; vozFallos = 0; campo.value = t; sheetDirty = true;
+    aplicarDictado(f); syncMovForm(f);
+    esperar(2500); // tras una pausa, termina solo
+  };
+  r.onend = () => { if (oyendo === yo) fin(); };
+  r.onerror = (e) => {
+    if (oyendo !== yo) return;
+    if (yo.texto) { soltarVoz(); return; }
+    if (e.error === 'not-allowed') soltarVoz('Zafiro necesita permiso para escucharte. Toca otra vez el micrófono y elige <b>Permitir</b>. También puedes tocar el texto y usar el micrófono del teclado.');
+    else if (e.error === 'no-speech' || e.error === 'aborted') vozFallo('No te escuché.');
+    else if (e.error === 'network') soltarVoz('Para dictar aquí necesitas internet. Sin conexión, escríbelo o usa el micrófono del teclado.');
+    else if (e.error === 'audio-capture') vozFallo('No pude encender el micrófono.');
+    else vozFallo('El iPhone no pudo pasar tu voz a texto.');
+  };
+  if (document.activeElement) document.activeElement.blur(); // guarda el teclado
+  oyendo = yo;
+  guiaHTML(f, 'Preparando el micrófono…');
+  try { r.start(); } catch { vozFallo('No pude encender el micrófono.'); }
+}
 function syncGuia(f, pasos) {
   const g = $('#dic-guia', f);
   if (!g) return;
   g.hidden = !!f.elements.dictado.value.trim();
-  if (pasos && !g.dataset.pasos) { g.dataset.pasos = '1'; g.innerHTML = GUIA_PASOS; }
+  if (pasos && !g.dataset.pasos) { g.dataset.pasos = '1'; g.innerHTML = guiaTeclado(); }
 }
 function sheetMov(m, tipoInicial = 'gasto', preset = null) {
   const edit = !!m;
@@ -1809,7 +1884,7 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     ${edit || fijo ? '' : `<div class="dictado"><div class="dic-fila"><button type="button" class="mic" data-action="dictar" aria-label="Dictar el gasto">${ICON.mic}</button>
       <input id="f-dictado" name="dictado" type="text" placeholder="Dicta: almuerzo 12 soles Yape" aria-label="Dicta o escribe el gasto en una línea" enterkeyhint="done" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button type="button" class="btn btn-mini" data-action="pegar-dictado" aria-label="Pegar lo que dictaste con Siri">📋 Pegar</button></div>
-      <div class="dic-guia" id="dic-guia">${GUIA_CORTA}</div>
+      <div class="dic-guia" id="dic-guia" aria-live="polite">${GUIA_CORTA}</div>
       <div class="sugerencia" id="sugerencia" hidden></div></div>`}
     <div class="lbl-monto" id="lbl-monto" hidden>Tu parte: lo que sale de tu cuenta</div>
     <div class="monto-box"><span class="monto-cur" id="monto-cur">${sym(m.moneda)}</span>
@@ -1858,7 +1933,7 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     f.addEventListener('input', onMovInput);
     f.addEventListener('change', onMovInput);
     const dic = f.elements.dictado;
-    if (dic) dic.addEventListener('focus', () => syncGuia(f, true));
+    if (dic) dic.addEventListener('focus', () => { soltarVoz(); syncGuia(f, porTeclado()); });
     if (dic) dic.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dic.blur(); } });
   });
 }
@@ -1972,6 +2047,7 @@ function aplicarDictado(f) {
   box.hidden = false;
 }
 function guardarMov(f) {
+  soltarVoz();
   const E = f.elements;
   const monto = num(E.monto.value);
   if (!monto || monto <= 0) { toast('Escribe un monto mayor a 0'); E.monto.focus(); return; }
@@ -2691,7 +2767,8 @@ document.addEventListener('click', (e) => {
     case 'actualizar': actualizarApp(el); break;
     case 'tema': S.ajustes.tema = el.dataset.v; save(); render(); toast(`Tema ${TEMAS.find(([k]) => k === el.dataset.v)[1]} 💎`); break;
     case 'copiar-texto': navigator.clipboard?.writeText(el.dataset.texto || '').then(() => toast('Copiado ✓')).catch(() => toast('No se pudo copiar')); break;
-    case 'dictar': el.closest('form').elements.dictado.focus(); break;
+    case 'dictar': dictar(el.closest('form')); break;
+    case 'voz-reintentar': usarTeclado(false); dictar(el.closest('form')); break;
     case 'pegar-dictado': {
       const f = el.closest('form');
       if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Mantén presionado el campo y elige «Pegar»'); break; }
@@ -3110,6 +3187,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 // Al volver a la app: busca actualización y refresca la fecha si pasó la medianoche
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) soltarVoz();
   if (document.hidden) return;
   if (swReg) swReg.update().catch(() => {});
   if ($('#sheet').hidden) { if (recargaPendiente) location.reload(); else render(); }
