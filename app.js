@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1350,6 +1350,26 @@ const COLORES_TARJETA = {
   'diners-titanium': ['#70757f', '#1f2227'], 'diners-sphera': ['#24476f', '#0a1524'],
   pichincha: ['#7a6620', '#2a220a'], pacificard: ['#22668f', '#0a2333'],
 };
+// Tonos pastel para reconocer cada cuenta de un vistazo; se buscan por el nombre porque también hay cuentas creadas a mano
+// Todos con la misma claridad e intensidad: solo cambia el tono, así ninguno grita más que otro
+const PASTELES = [
+  [/yape/, '#d1bee3'], [/plin/, '#9ed3cf'], [/sphera/, '#bec5ec'], [/diners/, '#c3c7d1'], [/falabella|cmr/, '#bacfab'],
+  [/ripley/, '#e5b9cb'], [/pichincha/, '#d2c89f'], [/pacific/, '#a1d0e1'], [/bcp/, '#e4bfa6'], [/bbva/, '#adcbea'],
+  [/interbank/, '#afd2b5'], [/scotia/, '#e9bab7'], [/banbif/, '#a5cee6'],
+];
+const PASTELES_OTROS = ['#e8bcad', '#a7d3be', '#c9c1e8', '#dac49f', '#9ed2d8', '#e8b9c0'];
+function pastel(c) {
+  if (c.tipo === 'efectivo') return '#d0c7ae';
+  if (esAhorro(c)) return '#a7d3be';
+  const n = norm(c.nombre);
+  const p = PASTELES.find(([re]) => re.test(n));
+  return p ? p[1] : PASTELES_OTROS[[...n].reduce((t, l) => t + l.charCodeAt(0), 0) % PASTELES_OTROS.length];
+}
+// Miniatura con forma de lo que es: tarjeta, celular, billete o libreta
+function mini(c) {
+  const forma = c.tipo === 'credito' ? 'tarjeta' : c.tipo === 'billetera' ? 'celular' : c.tipo === 'efectivo' ? 'billete' : 'cuenta';
+  return `<div class="mini"><i class="mini-${forma}" style="background:${pastel(c)}">${(forma === 'tarjeta' || forma === 'cuenta') && c.ultimos4 ? `<b aria-label="termina en ${esc(c.ultimos4)}">${esc(c.ultimos4)}</b>` : ''}</i></div>`;
+}
 const estiloTarjeta = (c) => { const k = COLORES_TARJETA[c.id]; return k ? `--card-a:${k[0]};--card-b:${k[1]}` : ''; };
 function tarjetasHTML() {
   const all = tarjetas();
@@ -1669,22 +1689,39 @@ function vAjustes() {
   const a = S.ajustes;
   const cuentaRow = (c) => {
     const s = saldoActual(c);
-    const ico = c.tipo === 'credito' ? ICON.card : c.tipo === 'billetera' ? ICON.phone : c.tipo === 'efectivo' ? ICON.cash : ICON.bank;
-    let sub = TIPOS_CUENTA[c.tipo] + ` · ${c.moneda}${c.ultimos4 ? ` · •••• ${esc(c.ultimos4)}` : ''}`;
-    if (lineaPrincipal(c)) sub += ` · límite compartido con ${esc(lineaPrincipal(c).nombre)}`;
-    else if (compartenCon(c).length) sub += ` · límite compartido con ${compartenCon(c).map((x) => esc(x.nombre)).join(', ')}`;
-    if (c.tipo === 'billetera') sub = c.asociadaA ? `Sale de ${esc(nombreCuenta(c.asociadaA))}` : `Asociada a ${esc(c.asociadaTexto || '—')} · sin vincular`;
-    const end = c.tipo === 'billetera' ? '' : s == null ? '<span class="muted">Sin saldo</span>' : `${money(s, c.moneda)}<small>${c.tipo === 'credito' ? 'deuda' : 'saldo'}</small>`;
-    return `<button class="set-row" data-action="edit-cuenta" data-id="${c.id}"><div class="ico">${ico}</div><div class="row-main"><div class="row-title">${esc(c.nombre)}${c.activa ? '' : ' <span class="badge badge-gray">quitada</span>'}</div><div class="row-sub">${sub}</div></div><div class="row-end">${end}</div><span class="chev">${ICON.chevron}</span></button>`;
+    const credito = c.tipo === 'credito';
+    const datos = []; // solo lo que ayuda: la moneda ya se ve en el monto
+    if (c.tipo === 'billetera') datos.push(c.asociadaA ? `Sale de ${esc(nombreCuenta(c.asociadaA))}` : 'Elige de qué cuenta sale');
+    else if (s == null && c.moneda === 'USD') datos.push('En dólares');
+    if (credito && c.diaPago) datos.push(`Se paga el ${c.diaPago}`);
+    else if (credito && (lineaPrincipal(c) || compartenCon(c).length)) datos.push('Límite compartido');
+    const sub = datos.join(' · ');
+    const end = c.tipo === 'billetera' ? '' : s == null ? `<span class="falta">Agregar ${credito ? 'deuda' : 'saldo'}</span>`
+      : !credito && s < 0 ? `<span class="negativo">${money(s, c.moneda)}<small>en negativo</small></span>` : money(s, c.moneda);
+    return `<button class="set-row fila-cuenta${c.tipo === 'billetera' && diarias.some((x) => x.id === c.asociadaA) ? ' de-otra' : ''}" data-action="edit-cuenta" data-id="${c.id}">${mini(c)}<div class="row-main"><div class="row-title">${esc(c.nombre)}</div>${sub ? `<div class="row-sub">${sub}</div>` : ''}</div>${end ? `<div class="row-end">${end}</div>` : ''}</button>`;
   };
+  const grupoCuentas = (titulo, lista, antes = '') => {
+    if (!lista.length) return '';
+    const t = { PEN: null, USD: null };
+    lista.forEach((c) => { const s = c.tipo === 'billetera' ? null : saldoActual(c); if (s != null) t[c.moneda] = (t[c.moneda] || 0) + s; });
+    const total = ['PEN', 'USD'].filter((m) => t[m] != null).map((m) => `<b>${money(t[m], m)}</b>`).join(' · ');
+    return `<div class="grupo"><h4>${titulo}</h4>${total ? `<span>${antes}${total}</span>` : ''}</div><div class="list">${lista.map(cuentaRow).join('')}</div>`;
+  };
+  const vivas = S.cuentas.filter((c) => c.activa);
+  const billeteras = vivas.filter((c) => c.tipo === 'billetera');
+  const diarias = vivas.filter((c) => (c.tipo === 'debito' || c.tipo === 'efectivo') && !esAhorro(c));
+  // Yape y Plin van justo debajo de la cuenta de donde sale el dinero
+  const delDia = diarias.flatMap((c) => [c, ...billeteras.filter((b) => b.asociadaA === c.id)]);
+  delDia.push(...billeteras.filter((b) => !delDia.includes(b)));
+  const quitadas = S.cuentas.filter((c) => !c.activa); // plegadas: solo están para recuperarlas
   const instalada = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
   return `<h1 class="view-title">Ajustes</h1>
     ${instalada ? '' : `<div class="banner"><div class="b-ico">${ICON.phone}</div><div><b>Instálala en tu iPhone</b>En Safari toca Compartir → «Agregar a inicio». Así abre a pantalla completa, sin internet, y tus datos quedan protegidos.</div></div>`}
     ${sec(`${ICON.shield} Respaldo`, `<div class="facts" style="margin-top:0"><span>Datos en esta app: <b>${resumenDatos(S).texto}</b></span><span>Último respaldo: <b>${d == null ? 'nunca' : d === 0 ? 'hoy' : `hace ${plural(d, 'día', 'días')}`}</b></span></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-primary" data-action="exportar">${ICON.down} Exportar</button><button class="btn" data-action="importar">${ICON.upload} Importar</button></div>
       <div class="card-note">Al exportar, elige «Guardar en Archivos» → iCloud Drive. Importar restaura un respaldo o agrega movimientos; antes te muestra la lista.</div>`, '', 'sec-respaldo')}
-    ${sec('Cuentas y tarjetas', `<div class="list">${[...S.cuentas].sort((x, y) => (y.activa ? 1 : 0) - (x.activa ? 1 : 0)).map(cuentaRow).join('')}</div><button class="btn btn-block" style="margin-top:10px" data-action="nueva-cuenta">+ Agregar cuenta</button>
-      <div class="card-note">Solo guardamos el nombre y, si quieres, los últimos 4 dígitos. Nunca el número completo.</div>`, '', 'sec-cuentas')}
+    ${sec('Cuentas y tarjetas', `${grupoCuentas('Día a día', delDia)}${grupoCuentas('Ahorro', vivas.filter(esAhorro))}${grupoCuentas('Tarjetas', vivas.filter((c) => c.tipo === 'credito'), 'Debes ')}<button class="btn btn-block" style="margin-top:14px" data-action="nueva-cuenta">+ Agregar cuenta</button>
+      <div class="card-note">Solo guardamos el nombre y, si quieres, los últimos 4 dígitos. Nunca el número completo.</div>${quitadas.length ? `<details class="mas mas-lista"><summary>Recuperar una que quitaste (${quitadas.length})</summary><div class="list">${quitadas.map(cuentaRow).join('')}</div></details>` : ''}`, '', 'sec-cuentas')}
     ${sec('📌 Gastos fijos', `${S.fijos.length ? `<div class="list">${S.fijos.map((f) => `<button class="set-row" data-action="edit-fijo" data-id="${f.id}"><div class="row-main"><div class="row-title">${esc(f.descripcion || 'Gasto fijo')}${f.activo ? '' : ' <span class="badge badge-gray">pausado</span>'}</div><div class="row-sub">Día ${f.dia} · ${esc(nombreCuenta(f.cuentaId) || 'Cuenta por confirmar')} · ${esc(getCat(f.categoriaId)?.nombre || 'Por confirmar')}</div></div><div class="row-end">${money(f.monto, f.moneda)}</div><span class="chev">${ICON.chevron}</span></button>`).join('')}</div>
       <div class="facts"><span>Total al mes: <b>${money(fijosMes().total)}</b></span></div>` : '<div class="card-note" style="margin-top:0">Lo que pagas todos los meses: alquiler, internet, celular, streaming, gimnasio…</div>'}
       <button class="btn btn-block" style="margin-top:10px" data-action="nuevo-fijo">+ Agregar gasto fijo</button>
@@ -2117,9 +2154,9 @@ function sheetCuenta(c) {
   const actual = saldoActual(c);
   const e = c.tipo === 'credito' ? estadoTarjeta(c) : null;
   const hijas = nueva ? [] : compartenCon(c);
-  const principales = S.cuentas.filter((x) => x.tipo === 'credito' && x.id !== c.id && !x.lineaDe);
+  const principales = S.cuentas.filter((x) => (x.activa || x.id === c.lineaDe) && x.tipo === 'credito' && x.id !== c.id && !x.lineaDe);
   const ecVig = e && c.ec && e.proximoPago && c.ec.pagoFecha === iso(e.proximoPago);
-  const vinculables = S.cuentas.filter((x) => x.tipo !== 'billetera' && x.id !== c.id);
+  const vinculables = S.cuentas.filter((x) => (x.activa || x.id === c.asociadaA) && x.tipo !== 'billetera' && x.id !== c.id);
   const html = `<form data-form="cuenta" class="form" autocomplete="off" novalidate>
     <input type="hidden" name="id" value="${esc(c.id)}">
     ${head(nueva ? 'Nueva cuenta' : esc(c.nombre))}
@@ -2724,7 +2761,7 @@ document.addEventListener('click', (e) => {
       const sa = saldoActual(c);
       const aviso = sa ? `\n\n${c.tipo === 'credito' ? 'Su deuda' : 'Su saldo'} de ${money(sa, c.moneda)} dejará de contar en tus totales.` : '';
       const queda = n ? `\n\nLo que ya registraste con ella se conserva (${plural(n, 'movimiento', 'movimientos')}).` : '';
-      if (!confirm(`¿Quitar ${c.nombre} de la app?${aviso}${queda}${enUso ? '\n\nPuedes recuperarla en Ajustes → Cuentas y tarjetas.' : ''}`)) break;
+      if (!confirm(`¿Quitar ${c.nombre} de la app?${aviso}${queda}${enUso ? '\n\nSi la necesitas otra vez, la recuperas al final de Ajustes → Cuentas y tarjetas.' : ''}`)) break;
       if (enUso) c.activa = false; else S.cuentas = S.cuentas.filter((x) => x.id !== id);
       save(); closeSheet(true); render(); toast(`${c.nombre} ya no aparece en la app`);
       break;

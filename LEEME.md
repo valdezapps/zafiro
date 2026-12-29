@@ -50,7 +50,7 @@ En **Ajustes** (botón de arriba a la derecha):
 
 ### Quitar una tarjeta o cuenta
 
-**Ajustes → Cuentas y tarjetas**, toca la tarjeta y, al final, **Quitar esta tarjeta**. Sus gastos pasados se conservan y puedes volver a mostrarla cuando quieras.
+**Ajustes → Cuentas y tarjetas**, toca la tarjeta y, al final, **Quitar esta tarjeta**. Desaparece de la app y sus gastos pasados se conservan. Si la necesitas otra vez, está al final de esa misma lista, en **Recuperar una que quitaste**.
 
 ### Dónde está cada cosa
 
