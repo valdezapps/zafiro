@@ -472,6 +472,14 @@ svg { display: block; flex: none; }
 .sheet-panel:has(.guardar-fijo) { scroll-padding-bottom: 120px; }
 .con-teclado .guardar-fijo { padding: 8px 18px; }
 .con-teclado .guardar-fijo .btn-xl { min-height: 50px; }
+.isd-card { display: block; width: 100%; text-align: left; }
+.isd-estado { font-size: 14.5px; color: var(--text-2); }
+.isd-estado b { color: var(--text); }
+.mas { border-top: 1px solid var(--line); padding-top: 4px; font-size: 14px; color: var(--text-2); }
+.mas summary { min-height: 44px; display: flex; align-items: center; color: var(--blue-3); font-weight: 600; cursor: pointer; }
+.mas p { margin: 0 0 10px; line-height: 1.45; }
+.progress.isd-ojo > i { background: var(--warn); }
+.progress.isd-mal > i { background: var(--bad); }
 /* Botones de Yape, Plin y tarjetas */
 .rapidas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .rapida {
@@ -481,6 +489,10 @@ svg { display: block; flex: none; }
 .rapida .r-ico { display: flex; color: var(--text-2); }
 .rapida .r-ico svg { width: 18px; height: 18px; }
 .rapida .r-nom { width: 100%; font-size: 13.5px; font-weight: 640; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+#rapidas { display: contents; }
+.rapida-otra { position: relative; background: transparent; border-style: dashed; }
+.field .rapida-otra select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.rapida-otra.on { border-style: solid; }
 .rapida.on { border-color: #fff; box-shadow: 0 0 0 2px var(--blue-2); }
 .rapida.on .r-ico { color: #fff; }
 @keyframes up { from { transform: translateY(100%); } to { transform: none; } }

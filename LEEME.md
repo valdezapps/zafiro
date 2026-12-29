@@ -33,13 +33,14 @@ En **Ajustes** (botón de arriba a la derecha):
 ## 3. Registrar un gasto
 
 - Toca **+ Gasto** (botón azul grande).
-- **Rápido:** escribe el monto, toca el botón de **Yape, Plin o tu tarjeta** y luego **Guardar**, que siempre está a la vista. Después de Yape y Plin salen las que más usas; las demás están en la lista de abajo.
+- **Rápido:** escribe el monto, toca el botón de **Yape, Plin o tu tarjeta** y luego **Guardar**, que siempre está a la vista. Después de Yape y Plin salen las que más usas; las demás están en **Otra**.
 - En el campo de dictado toca el **micrófono del teclado** y di, por ejemplo: *«almuerzo 12 soles Yape»*.
 - La app llena monto, cuenta y descripción. **Revisa y corrige** antes de tocar **Guardar**: nada se guarda sin que lo confirmes.
 - Si falta la cuenta o la categoría, queda como **«Por confirmar»**.
 - Si fue **pagado por la empresa**, activa ese interruptor: va a una lista aparte y no cuenta en tu ahorro.
 - Diners: si compras en soles y te cargan en dólares, anota también el monto en US$.
 - **Pasar dinero entre tus cuentas** (por ejemplo, a tu ahorro de vivienda): toca **+ Gasto → Transferir**, o **Planes → Pasar dinero a esta cuenta**. No cuenta como gasto ni como ingreso.
+- **ISD de tus tarjetas de Ecuador:** en **Análisis** ves cuánto llevas del monto anual sin impuesto (US$ 5,188.26 para 2025–2027, sumando todas tus tarjetas) y cuánto pagarías si lo pasas. Tócalo para ver el detalle y sumar lo que compraste antes de usar la app.
 - **Pago de tarjeta vencido:** si Inicio no ve tu pago, toca **Registrar pago**. Si ya actualizaste la deuda con ese pago incluido, toca **Ya está en mi saldo**.
 
 ## 4. Respaldo (hazlo cada semana)

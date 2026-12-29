@@ -6,7 +6,7 @@
    ========================================================== */
 
 const KEY = 'zafiro.v1';
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 
 /* ---------------- Utilidades ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -166,7 +166,7 @@ function cuentaBase(c) {
   return Object.assign({
     saldo: null, saldoTs: null, limite: null, diaCorte: null, diaPago: null, minimo: null, ec: null,
     ultimos4: '', asociadaA: null, asociadaTexto: '', nota: '', compraPEN: false, activa: true, custom: false, lineaDe: null,
-    ahorro: false, ecAnt: null, pagadoHasta: null,
+    ahorro: false, ecAnt: null, pagadoHasta: null, isd: null,
   }, c);
 }
 function planBase(p) {
@@ -219,7 +219,7 @@ function normalizar(raw) {
       categoriaId: m.categoriaId || null, fecha: String(m.fecha).slice(0, 10), empresa: !!m.empresa,
       nota: String(m.nota || ''), creado: Number(m.creado) || Date.now(), demo: !!m.demo, yaEnSaldo: !!m.yaEnSaldo, fijoId: m.fijoId || null,
       cuotas: parseInt(m.cuotas, 10) > 1 ? parseInt(m.cuotas, 10) : null, cuotaMonto: typeof m.cuotaMonto === 'number' ? m.cuotaMonto : null,
-      tc: typeof m.tc === 'number' ? m.tc : null, yaEnSaldoIds: Array.isArray(m.yaEnSaldoIds) ? m.yaEnSaldoIds : null,
+      tc: typeof m.tc === 'number' ? m.tc : null, yaEnSaldoIds: Array.isArray(m.yaEnSaldoIds) ? m.yaEnSaldoIds : null, enEcuador: !!m.enEcuador,
       tea: typeof m.tea === 'number' ? m.tea : null, cuotaModo: ['tea', 'cuota', 'sin'].includes(m.cuotaModo) ? m.cuotaModo : null,
     }));
   }
@@ -646,6 +646,41 @@ function infoPlan(p) {
 }
 
 /* ----- Consejos automáticos (solo con tus números) ----- */
+/* ---------------- ISD: impuesto de Ecuador a la salida de divisas ----------------
+   Consumos y retiros fuera de Ecuador con tarjetas ecuatorianas: hay un monto anual sin impuesto, sumando
+   todas las tarjetas del titular, y se paga la tarifa solo por lo que lo pasa (SRI, monto para 2025–2027). */
+const ISD = { exento: 5188.26, tasa: 0.05, hasta: 2027 };
+const CUENTAS_EC = ['diners-titanium', 'diners-sphera', 'pichincha', 'pacificard'];
+const esEcuador = (c) => !!c && (c.tipo === 'credito' || c.tipo === 'debito') && (c.isd ?? CUENTAS_EC.includes(c.id));
+// Tarjeta de Ecuador con la que se hizo el consumo o retiro; null si el movimiento no cuenta para el ISD
+function cuentaISD(m) {
+  if (m.empresa || m.enEcuador) return null;
+  const c = resolveCuenta(m.cuentaId);
+  if (!esEcuador(c)) return null;
+  if (m.tipo === 'gasto') return c;
+  return m.tipo === 'transferencia' && resolveCuenta(m.destinoId)?.tipo === 'efectivo' ? c : null; // retiro en cajero
+}
+function isdAnio(anio) {
+  const r = { anio: Number(anio), previo: Number(S.ajustes.isdPrevio?.[anio]) || 0, registrado: 0, estimado: false, sinConvertir: 0, porCuenta: new Map() };
+  for (const m of S.movimientos) {
+    if (m.fecha.slice(0, 4) !== String(anio)) continue;
+    const c = cuentaISD(m);
+    if (!c) continue;
+    const v = montoEn(m, { moneda: 'USD' });
+    if (v == null) { r.sinConvertir++; continue; }
+    if (m.moneda !== 'USD' && m.montoCargo == null) r.estimado = true;
+    r.registrado += v;
+    r.porCuenta.set(c.id, (r.porCuenta.get(c.id) || 0) + v);
+  }
+  r.total = round2(r.registrado + r.previo);
+  r.resta = round2(Math.max(0, ISD.exento - r.total));
+  r.exceso = round2(Math.max(0, r.total - ISD.exento));
+  r.impuesto = round2(r.exceso * ISD.tasa);
+  r.uso = r.total / ISD.exento;
+  return r;
+}
+const anioHoy = () => hoyDate().getFullYear();
+
 function consejos() {
   const out = [];
   const t = hoyDate();
@@ -665,6 +700,12 @@ function consejos() {
     if (e.uso != null && e.uso >= 0.7) out.push({ tono: 'alerta', icono: '💳', texto: `${quien} está al ${pct(e.uso)} de su límite. Usar más del 30% del límite puede afectar tu historial crediticio.` });
     else if (e.uso != null && e.uso >= 0.3) out.push({ tono: 'info', icono: '💳', texto: `${quien} está al ${pct(e.uso)} de su límite. Lo ideal es mantenerla por debajo del 30%.` });
   }
+  const isd = isdAnio(t.getFullYear());
+  const verISD = (anio) => ({ label: 'Ver detalle', action: 'isd', anio });
+  if (isd.exceso > 0) out.push({ tono: 'alerta', icono: '🇪🇨', texto: `Pasaste el monto anual sin ISD de tus tarjetas de Ecuador por ${money(isd.exceso, 'USD')}. Lo que sigas comprando con ellas cuesta ${pct(ISD.tasa)} más: usa una tarjeta peruana si puedes.`, accion: verISD(isd.anio) });
+  else if (isd.uso >= 0.8) out.push({ tono: 'alerta', icono: '🇪🇨', texto: `Te quedan ${money(isd.resta, 'USD')} de compras con tus tarjetas de Ecuador este año antes de pagar ISD (${pct(ISD.tasa)}).`, accion: verISD(isd.anio) });
+  const isdAntes = isdAnio(t.getFullYear() - 1);
+  if (t.getMonth() <= 3 && isdAntes.exceso > 0) out.push({ tono: 'alerta', icono: '🇪🇨', texto: `En ${isdAntes.anio} pasaste el monto sin ISD por ${money(isdAntes.exceso, 'USD')}: serían unos ${money(isdAntes.impuesto, 'USD')}. Revisa si tu banco ya lo cobró; si no, se declara en abril.`, accion: verISD(isdAntes.anio) });
   if (p.conSaldo && p.neto < 0) out.push({ tono: 'alerta', icono: '⚖️', texto: `Tus deudas superan tu dinero disponible por ${money(-p.neto)}. Prioriza pagar primero la tarjeta con mayor interés.` });
   if (r.hormiga.total > 0 && r.total > 0) {
     const share = r.hormiga.total / r.total;
@@ -1019,15 +1060,20 @@ function mejorTarjetaHoy() {
     if (e.cupo != null && e.cupo <= 0) continue;
     out.push({ c, corte, pago, dias: diasEntre(t, pago), cupo: e.cupo });
   }
-  return out.sort((a, b) => b.dias - a.dias);
+  // Si ya pasaste el monto anual sin ISD, las de Ecuador cuestan 5% más: van al final
+  const conISD = isdAnio(t.getFullYear()).exceso > 0;
+  out.forEach((x) => { x.isd = conISD && esEcuador(x.c); });
+  return out.sort((a, b) => a.isd - b.isd || b.dias - a.dias);
 }
 function mejorTarjetaHTML() {
   const lst = mejorTarjetaHoy();
   if (lst.length < 2) return '';
+  const isd = isdAnio(anioHoy());
+  const avisoISD = (x) => (x.isd ? ` · <span class="txt-bad">+${pct(ISD.tasa)} de ISD</span>` : esEcuador(x.c) && isd.uso >= 0.8 ? ` · te quedan ${money0(isd.resta, 'USD')} sin ISD` : '');
   const filas = lst.slice(0, 3).map((x, i) => `<div class="row"><div class="ico">${i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉'}</div>
-    <div class="row-main"><div class="row-title">${esc(x.c.nombre)}</div><div class="row-sub">Corta el ${fCorta(x.corte)} · pagas el ${fCorta(x.pago)}${x.cupo != null ? ` · cupo ${money0(x.cupo, x.c.moneda)}` : ''}</div></div>
+    <div class="row-main"><div class="row-title">${esc(x.c.nombre)}</div><div class="row-sub">Corta el ${fCorta(x.corte)} · pagas el ${fCorta(x.pago)}${x.cupo != null ? ` · cupo ${money0(x.cupo, x.c.moneda)}` : ''}${avisoISD(x)}</div></div>
     <div class="row-end">${x.dias}<small>días</small></div></div>`).join('');
-  return sec('💡 ¿Con qué tarjeta compras hoy?', `${filas}<div class="card-note">Te da más días para pagar sin intereses (si pagas el total del estado de cuenta). Comprar justo después del corte es lo que más tiempo te da.</div>`);
+  return sec('💡 ¿Con qué tarjeta compras hoy?', `${filas}<div class="card-note">Te da más días para pagar sin intereses (si pagas el total del estado de cuenta). Comprar justo después del corte es lo que más tiempo te da.${lst.some((x) => x.isd) ? ' Tus tarjetas de Ecuador van al final porque ya pasaste el monto anual sin ISD.' : ''}</div>`);
 }
 function cuotasHTML() {
   const lst = cuotasActivas();
@@ -1290,7 +1336,7 @@ function proyeccionHTML(p) {
 function consejosHTML(n) {
   const all = consejos();
   const list = n ? all.slice(0, n) : all;
-  const body = list.map((t) => `<div class="tip ${t.tono}"><div class="t-ico">${esc(t.icono)}</div><div>${esc(t.texto)}${t.accion ? `<button class="link-btn" data-action="${t.accion.action}" ${t.accion.tab ? `data-tab="${t.accion.tab}"` : ''}>${esc(t.accion.label)} →</button>` : ''}</div></div>`).join('');
+  const body = list.map((t) => `<div class="tip ${t.tono}"><div class="t-ico">${esc(t.icono)}</div><div>${esc(t.texto)}${t.accion ? `<button class="link-btn" data-action="${t.accion.action}" ${t.accion.tab ? `data-tab="${t.accion.tab}"` : ''} ${t.accion.anio ? `data-anio="${t.accion.anio}"` : ''}>${esc(t.accion.label)} →</button>` : ''}</div></div>`).join('');
   const more = n && all.length > n ? `<button class="link-btn" data-action="tab" data-tab="planes" data-scroll="sec-consejos">Ver los ${all.length} consejos</button>` : '';
   return sec(`${ICON.spark} Consejos para ti`, body + more, '', n ? '' : 'sec-consejos');
 }
@@ -1446,6 +1492,15 @@ function trendHTML(mkFin) {
       <line class="base" x1="0" x2="${W}" y1="${base}" y2="${base}"/>${avgLine}${bars}</svg>
     <div class="card-note">Toca una barra para ver el monto de ese mes.</div>`;
 }
+const isdBarra = (r) => `<div class="progress ${r.exceso > 0 ? 'isd-mal' : r.uso >= 0.8 ? 'isd-ojo' : ''}"><i style="width:${Math.min(100, r.uso * 100).toFixed(1)}%"></i></div>`;
+const isdEstado = (r) => (r.exceso > 0 ? `<span class="txt-bad">Te pasaste por ${money(r.exceso, 'USD')}</span> · ISD aprox. <b>${money(r.impuesto, 'USD')}</b>` : `Te quedan <b>${money(r.resta, 'USD')}</b> sin impuesto`);
+// Tarjeta corta en Análisis: lo esencial. El detalle se abre al tocarla.
+function isdHTML(anio) {
+  const r = isdAnio(anio);
+  if (!r.total && !r.sinConvertir && !S.cuentas.some((c) => c.activa && esEcuador(c))) return '';
+  return `<button class="card isd-card" data-action="isd" data-anio="${r.anio}"><div class="card-head"><h3 class="card-title">Tarjetas de Ecuador · ${r.anio}</h3><span class="chev">${ICON.chevron}</span></div>
+    <div class="goal-nums"><span class="big">${money(r.total, 'USD')}</span><span class="of">de ${money0(ISD.exento, 'USD')}</span></div>${isdBarra(r)}<div class="isd-estado">${isdEstado(r)}</div></button>`;
+}
 function vAnalisis() {
   const mk = ui.mesAn;
   const r = resumenMes(mk);
@@ -1463,6 +1518,7 @@ function vAnalisis() {
   if (!r.n) {
     return `<h1 class="view-title">Análisis</h1>${monthNavHTML(mk, 'mes-an')}${tiles}
       ${sec('Tendencia de 6 meses', trendHTML(mk))}
+      ${isdHTML(mk.slice(0, 4))}
       <div class="card"><div class="empty"><div class="e-ico">${ICON.chart}</div>No hay gastos en ${mesNombre(mk)}.</div></div>`;
   }
   const hItems = [...r.hormiga.items.values()].sort((a, b) => b.total - a.total).slice(0, 5);
@@ -1480,6 +1536,7 @@ function vAnalisis() {
     ${sec('¿Qué tan necesario fue tu gasto?', donutHTML(r) + (r.usdSinConv ? `<div class="card-note">+ ${money(r.usdSinConv, 'USD')} sin convertir (falta tipo de cambio).</div>` : ''))}
     ${sec('Gasto por categoría', catRowsHTML(r) + leyendaNiveles())}
     ${sec('Tendencia de 6 meses', trendHTML(mk))}
+    ${isdHTML(mk.slice(0, 4))}
     ${sec(`${ICON.ant} Gastos hormiga`, hormiga, `<span class="badge badge-gray">hasta ${money0(umbralHormiga())}</span>`)}
     ${sec('Por cuenta o tarjeta', porCuenta)}
     ${sec(`${ICON.building} Pagado por la empresa`, `<div class="goal-nums"><span class="big">${money(r.empresa.total)}</span><span class="of">${plural(r.empresa.n, 'gasto', 'gastos')}</span></div><div class="card-note">Lista aparte: no entra en tu ahorro ni en los totales de arriba. <button class="link-btn" data-action="ver-empresa">Ver lista</button></div>`)}`;
@@ -1594,7 +1651,7 @@ function opcionesCuenta(sel, tipo) {
   return h;
 }
 // Botones para elegir cuenta con un toque: en un gasto, Yape y Plin primero y luego lo que más usas (últimos 90 días)
-const MAX_RAPIDAS = 6;
+const MAX_RAPIDAS = 5; // más el botón «Otra», que abre la lista completa
 function cuentasRapidas(tipo) {
   const desde = iso(new Date(Date.now() - 90 * 864e5));
   const usos = {};
@@ -1607,7 +1664,8 @@ function cuentasRapidas(tipo) {
   const orden = tipo === 'gasto' ? [...masUsadas(bill), ...masUsadas([...cred, ...liq])] : masUsadas([...liq, ...bill]);
   return orden.slice(0, MAX_RAPIDAS);
 }
-const rapidasHTML = (tipo) => cuentasRapidas(tipo).map((c) => `<button type="button" class="rapida" style="${estiloTarjeta(c)}" data-action="mov-cuenta" data-id="${c.id}" aria-pressed="false"><span class="r-ico">${c.tipo === 'credito' ? ICON.card : c.tipo === 'billetera' ? ICON.phone : c.tipo === 'efectivo' ? ICON.cash : ICON.bank}</span><span class="r-nom">${esc(c.nombre.replace(/^Tarjeta /, ''))}</span></button>`).join('');
+const nomCorto = (c) => c.nombre.replace(/^Tarjeta /, '');
+const rapidasHTML = (tipo) => cuentasRapidas(tipo).map((c) => `<button type="button" class="rapida" style="${estiloTarjeta(c)}" data-action="mov-cuenta" data-id="${c.id}" aria-pressed="false"><span class="r-ico">${c.tipo === 'credito' ? ICON.card : c.tipo === 'billetera' ? ICON.phone : c.tipo === 'efectivo' ? ICON.cash : ICON.bank}</span><span class="r-nom">${esc(nomCorto(c))}</span></button>`).join('');
 function opcionesDestino(sel, tipo) {
   if (tipo === 'transferencia') return `<option value="">Elige la cuenta</option>` + S.cuentas.filter((c) => (c.tipo === 'debito' || c.tipo === 'efectivo') && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
   return `<option value="">Elige la tarjeta</option>` + S.cuentas.filter((c) => c.tipo === 'credito' && (c.activa || c.id === sel)).map((c) => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda}</option>`).join('');
@@ -1641,8 +1699,9 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
       <input name="monto" class="monto-input" inputmode="decimal" placeholder="0.00" value="${m.monto ?? ''}" aria-label="Monto">
       <div class="seg seg-mini">${['PEN', 'USD'].map((c) => `<button type="button" data-action="mov-moneda" data-v="${c}" class="${m.moneda === c ? 'on' : ''}">${c}</button>`).join('')}</div></div>
     <div class="field"><span id="lbl-cuenta">Pagado con</span>
-      <div class="rapidas" id="rapidas" role="group" aria-labelledby="lbl-cuenta">${rapidasHTML(m.tipo)}</div>
-      <select name="cuentaId" aria-labelledby="lbl-cuenta">${opcionesCuenta(m.cuentaId, m.tipo)}</select><small id="hint-cuenta"></small></div>
+      <div class="rapidas" role="group" aria-labelledby="lbl-cuenta"><div id="rapidas">${rapidasHTML(m.tipo)}</div>
+        <div class="rapida rapida-otra" id="otra"><span class="r-ico">${ICON.list}</span><span class="r-nom" id="otra-nom">Otra</span><select name="cuentaId" aria-label="Otra cuenta o tarjeta">${opcionesCuenta(m.cuentaId, m.tipo)}</select></div></div>
+      <small id="hint-cuenta"></small></div>
     <label class="switch" data-show="cuotas"><input type="checkbox" name="enCuotas" ${m.cuotas > 1 ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compra en cuotas</b><small>Tu deuda sube por el total; cada mes se cobra una cuota.</small></span></label>
     <div class="form cuotas-box" data-show="cuotas2">
       <div class="grid2">
@@ -1661,6 +1720,7 @@ function sheetMov(m, tipoInicial = 'gasto', preset = null) {
     <label class="field"><span>Fecha</span><input type="date" name="fecha" value="${m.fecha}"></label>
     <label class="switch" data-show="ensaldo"><input type="checkbox" name="yaEnSaldo" ${m.yaEnSaldo ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Ya está incluido en el saldo que cargaste</b><small><span id="ensaldo-txt"></span> Se guarda para tus análisis sin descontarlo otra vez.</small></span></label>
     <label class="switch" data-show="empresa"><input type="checkbox" name="empresa" ${m.empresa ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Pagado por la empresa</b><small>Va a una lista aparte y no entra en tu ahorro.</small></span></label>
+    <label class="switch" data-show="isd"><input type="checkbox" name="enEcuador" ${m.enEcuador ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Compra hecha en Ecuador</b><small>Actívalo solo si compraste dentro de Ecuador: no suma para el ISD.</small></span></label>
     <label class="field"><span>Nota (opcional)</span><input name="nota" value="${esc(m.nota)}"></label>
     ${edit || fijo ? '' : `<label class="switch" data-show="categoria"><input type="checkbox" name="repetir"><span class="switch-ui"></span><span class="switch-txt"><b>Repetir cada mes (gasto fijo)</b><small>Lo guardo como gasto fijo y cada mes te recuerdo registrarlo.</small></span></label>`}
     ${edit ? `<button type="button" class="btn btn-danger" data-action="mov-borrar" data-id="${m.id}">Borrar movimiento</button>` : ''}
@@ -1711,7 +1771,7 @@ function syncMovForm(f) {
     ? `Es anterior al saldo que pusiste en ${incluidas.map((c) => `${c.nombre} (${fCorta(new Date(c.saldoTs))})`).join(' y ')}.`
     : 'Lo marcaste como incluido en tu saldo.';
   const esCredito = tipo === 'gasto' && resolveCuenta(selCu)?.tipo === 'credito';
-  const show = { cargo, destino: esInterno(tipo), categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
+  const show = { cargo, destino: esInterno(tipo), categoria: tipo === 'gasto', empresa: tipo === 'gasto', ensaldo, isd: tipo === 'gasto' && esEcuador(origen), cuotas: esCredito, cuotas2: esCredito && f.elements.enCuotas.checked };
   $$('[data-show]', f).forEach((el) => { el.hidden = !show[el.dataset.show]; });
   if (show.cuotas2) {
     const modo = f.elements.cuotaModo.value;
@@ -1729,12 +1789,17 @@ function syncMovForm(f) {
   }
   $('#lbl-cuenta', f).textContent = { gasto: 'Pagado con', ingreso: 'Entra a', pago: 'Pagas desde', transferencia: 'Sale de' }[tipo];
   $('#lbl-destino', f).textContent = tipo === 'transferencia' ? 'Entra a' : 'Tarjeta que pagas';
-  $$('.rapida', f).forEach((b) => { const on = b.dataset.id === selCu; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $$('.rapida[data-id]', f).forEach((b) => { const on = b.dataset.id === selCu; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   const cu = getCuenta(selCu);
+  const otra = !!cu && !$(`.rapida[data-id="${CSS.escape(selCu)}"]`, f);
+  $('#otra', f).classList.toggle('on', otra);
+  $('#otra-nom', f).textContent = otra ? nomCorto(cu) : 'Otra';
   $('#hint-cuenta', f).textContent = cu && cu.tipo === 'billetera' && !cu.asociadaA ? `${cu.nombre} aún no está vinculada a una cuenta: el gasto se registra, pero no descuenta saldo. Vincúlala en Ajustes.` : '';
   const monto = num(f.elements.monto.value);
   const lbl = { gasto: 'gasto', ingreso: 'ingreso', pago: 'pago', transferencia: 'transferencia' }[tipo];
-  $('#btn-guardar', f).textContent = monto ? `Guardar ${lbl} · ${money(monto, moneda)}` : `Guardar ${lbl}`;
+  // Solo si cambia: en iPhone, reescribir el botón justo cuando lo tocas (al cerrarse el teclado) hace que se pierda el toque
+  const btn = $('#btn-guardar', f), txt = monto ? `Guardar ${lbl} · ${money(monto, moneda)}` : `Guardar ${lbl}`;
+  if (btn.textContent !== txt) btn.textContent = txt;
 }
 function aplicarDictado(f) {
   const r = parseDictado(f.elements.dictado.value);
@@ -1773,6 +1838,7 @@ function guardarMov(f) {
     categoriaId: tipo === 'gasto' ? E.categoriaId.value || null : null,
     fecha: E.fecha.value || hoyISO(), empresa: tipo === 'gasto' && E.empresa.checked, nota: E.nota.value.trim(),
   };
+  m.enEcuador = !E.enEcuador.closest('[data-show]').hidden && E.enEcuador.checked;
   const mc = num(E.montoCargo.value);
   if (mc && !E.montoCargo.closest('[data-show]').hidden) m.montoCargo = round2(mc);
   m.yaEnSaldo = !E.yaEnSaldo.closest('[data-show]').hidden && E.yaEnSaldo.checked;
@@ -1841,6 +1907,7 @@ function sheetCuenta(c) {
     <div data-tipo="credito,debito,efectivo"><label class="field"><span data-lbl-saldo>${c.tipo === 'credito' ? 'Deuda total actual' : 'Saldo actual'}</span><input name="saldo" inputmode="decimal" placeholder="Sin cargar" value="${actual ?? ''}">
       <small>Lo que escribas queda como punto de partida. Lo que registres después se suma o resta solo.</small></label></div>
     <div data-tipo="debito,efectivo"><label class="switch"><input type="checkbox" name="ahorro" ${esAhorro(c) ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Es una cuenta de ahorro</b><small>No la cuento como dinero disponible para pagar tarjetas.${S.planes.some((p) => p.modo === 'cuenta' && p.cuentaId === c.id) ? ' Mide una de tus metas, así que siempre es ahorro.' : ''}</small></span></label></div>
+    <div data-tipo="credito,debito"><label class="switch"><input type="checkbox" name="isd" ${esEcuador(c) ? 'checked' : ''}><span class="switch-ui"></span><span class="switch-txt"><b>Es de un banco de Ecuador</b><small>Sumo lo que compras con ella para avisarte del ISD.</small></span></label></div>
     <div data-tipo="credito" class="form">
       <div class="grid2">
         <label class="field" data-limite-propio><span>Límite${hijas.length ? ' (compartido)' : ''}</span><input name="limite" inputmode="decimal" value="${c.limite ?? ''}"></label>
@@ -1905,6 +1972,7 @@ function guardarCuenta(f) {
     c.compraPEN = E.compraPEN.checked;
   }
   c.ahorro = (c.tipo === 'debito' || c.tipo === 'efectivo') && E.ahorro.checked;
+  c.isd = c.tipo === 'credito' || c.tipo === 'debito' ? E.isd.checked : null;
   if (c.tipo === 'billetera') { c.asociadaA = E.asociadaA.value || null; c.asociadaTexto = E.asociadaTexto.value.trim(); c.saldo = null; c.saldoTs = null; }
   else {
     const s = num(E.saldo.value);
@@ -1960,6 +2028,41 @@ function guardarCat(f) {
   const presupuesto = pr && pr > 0 ? round2(pr) : null;
   if (c) Object.assign(c, { nombre, nivel, presupuesto }); else S.categorias.push({ id: uid(), nombre, nivel, presupuesto });
   save(); closeSheet(true); render(); toast('Categoría guardada');
+}
+
+/* ----- ISD ----- */
+function sheetISD(anio) {
+  const r = isdAnio(anio);
+  const cards = S.cuentas.filter((c) => c.activa && esEcuador(c)).map((c) => esc(c.nombre)).join(', ');
+  const filas = [...r.porCuenta].sort((a, b) => b[1] - a[1]).map(([id, v]) => `<div class="row"><div class="row-main"><div class="row-title">${esc(nombreCuenta(id))}</div></div><div class="row-end">${money(v, 'USD')}</div></div>`).join('');
+  const notas = [
+    r.estimado ? 'Aproximado: las compras en soles sin monto en dólares usan tu tipo de cambio.' : '',
+    r.sinConvertir ? `Falta tu tipo de cambio: ${plural(r.sinConvertir, 'compra en soles no se suma', 'compras en soles no se suman')}.` : '',
+    r.anio > ISD.hasta ? `Uso el monto de ${ISD.hasta}: confirma en el SRI el de ${r.anio}.` : '',
+  ].filter(Boolean).join(' ');
+  openSheet(`<form data-form="isd" class="form" autocomplete="off" novalidate><input type="hidden" name="anio" value="${r.anio}">
+    ${head(`Tarjetas de Ecuador · ${r.anio}`)}
+    <div><div class="goal-nums"><span class="big">${money(r.total, 'USD')}</span><span class="of">de ${money(ISD.exento, 'USD')}</span></div>${isdBarra(r)}<div class="isd-estado">${isdEstado(r)}</div></div>
+    ${filas ? `<div class="list">${filas}</div>` : ''}
+    <label class="field"><span>¿Compraste algo que no está en Zafiro? (US$)</span><input name="previo" inputmode="decimal" placeholder="0.00" value="${S.ajustes.isdPrevio?.[r.anio] ?? ''}">
+      <small>Por ejemplo, lo de ${r.anio} antes de usar la app. Está en tus estados de cuenta.</small></label>
+    ${notas ? `<small class="hint">${notas}</small>` : ''}
+    <details class="mas"><summary>¿Qué es este impuesto (ISD)?</summary>
+      <p>Ecuador cobra ${pct(ISD.tasa)} por lo que gastas o retiras fuera del país con tus tarjetas ecuatorianas, pero solo por lo que pase de ${money(ISD.exento, 'USD')} al año entre todas.</p>
+      <p>Si te pasas y tu banco no lo cobró, se declara en abril de ${r.anio + 1}.</p>
+      <p>Sumo: ${cards || 'ninguna tarjeta todavía'}. Para cambiarlo, abre la tarjeta y usa «Es de un banco de Ecuador».</p>
+      <p>Es un estimado; el valor oficial lo dan tu banco y el SRI.</p></details>
+    <div class="guardar-fijo"><button class="btn btn-primary btn-xl" type="submit">Guardar</button></div></form>`, (root) => {
+    $('form', root).addEventListener('input', () => { sheetDirty = true; });
+  });
+}
+function guardarISD(f) {
+  const v = num(f.elements.previo.value);
+  if (v != null && v < 0) { toast('Escribe un monto mayor o igual a 0'); return; }
+  const previo = { ...(S.ajustes.isdPrevio || {}) };
+  if (v) previo[f.elements.anio.value] = round2(v); else delete previo[f.elements.anio.value];
+  S.ajustes.isdPrevio = previo;
+  save(); closeSheet(true); render(); toast('Guardado');
 }
 
 /* ----- Planes ----- */
@@ -2415,6 +2518,7 @@ document.addEventListener('click', (e) => {
     case 'pasos-siri': sheetSiri(); break;
     case 'resumen': abrirResumen(true); break;
     case 'salud': sheetSalud(); break;
+    case 'isd': sheetISD(el.dataset.anio || anioHoy()); break;
     case 'sin-gasto': {
       const h = hoyISO();
       if (diasActivos().has(h)) { toast('Hoy ya está registrado'); break; }
@@ -2463,7 +2567,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target;
-  const h = { mov: guardarMov, cuenta: guardarCuenta, cat: guardarCat, plan: guardarPlan, aporte: guardarAporte, param: guardarParam, agregar: guardarAgregar, fijo: guardarFijo }[f.dataset.form];
+  const h = { mov: guardarMov, cuenta: guardarCuenta, cat: guardarCat, plan: guardarPlan, aporte: guardarAporte, param: guardarParam, agregar: guardarAgregar, fijo: guardarFijo, isd: guardarISD }[f.dataset.form];
   if (h) h(f);
 });
 
